@@ -23,5 +23,11 @@ adb exec-out screencap -p > build/shots/release.png
 adb shell input keyevent HOME; adb shell input swipe 500 1800 500 300; sleep 2
 adb exec-out screencap -p > build/shots/symbol.png
 adb logcat -d -s PixelInk chromium AndroidRuntime > build/shots/log.txt
-[ $fail = 0 ] || tail -80 build/shots/log.txt
+if [ $fail != 0 ]; then
+  tail -80 build/shots/log.txt
+  echo "--- Abstürze, Hänger und beendete Prozesse"
+  adb logcat -d -b events,crash,system | grep -E "am_anr|am_crash|am_kill|am_proc_died|ANR in|Reason:|Input dispatching|input_focus|FATAL" | tail -80
+  adb root > /dev/null; sleep 3
+  adb shell 'for f in /data/anr/*; do echo "== $f"; grep -A25 "\"main\"" "$f" | head -30; done'
+fi
 exit $fail

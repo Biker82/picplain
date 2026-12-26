@@ -81,7 +81,8 @@ class AppTest {
                 "{const f = document.getElementById('exportFormat'); f.value = '$format'; f.dispatchEvent(new Event('change'));" +
                     "document.getElementById('exportFilename').value = 'apptest'; document.getElementById('btnConfirmExport').click()}"
             )
-            val save = device.wait(Until.findObject(By.res("android", "button1")), 20_000)
+            val save = device.wait(Until.findObject(By.res("android", "button1")), 30_000)
+            assertTrue("Kein Speichern-Dialog [${focus()}]", save != null)
             shot("speichern_$format")
             save.click()
             waitFor("$TOASTS.includes('Gespeichert: apptest.$format')")
@@ -185,8 +186,11 @@ class AppTest {
             SystemClock.sleep(100)
         }
         shot("fehler")
-        assertEquals(condition, "true", js("JSON.stringify([$OBJECTS, $TOASTS, navigator.userAgent])"))
+        assertEquals("$condition [${focus()}]", "true", js("JSON.stringify([$OBJECTS, $TOASTS, navigator.userAgent])"))
     }
+
+    private fun focus() = device.executeShellCommand("dumpsys window").lines()
+        .filter { "mCurrentFocus" in it || "mFocusedApp" in it }.joinToString { it.trim() }
 
     private fun uri(name: String, data: ByteArray) =
         File(context.cacheDir, "export/test/$name").let {
