@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#111827">
   <meta name="mobile-web-app-capable" content="yes">
-  <title>Pixel Ink</title>
+  <title>PicPlain</title>
   <style>
     /* ==========================================================================
        1. CSS VARIABLES & THEMING (LIGHT / DARK)
@@ -1582,8 +1582,8 @@
         <path d="M21 15l-5-5L5 21"></path>
       </svg>
       <div class="brand-title">
-        <span class="brand-long">Pixel Ink</span>
-        <span class="brand-short">Pixel Ink</span>
+        <span class="brand-long">PicPlain</span>
+        <span class="brand-short">PicPlain</span>
         
       </div>
     </div>
@@ -2160,7 +2160,7 @@
       <div class="modal-body">
         <div class="form-group">
           <label class="form-label">Dateiname</label>
-          <input type="text" class="form-input" id="exportFilename" value="pixel_ink_bild">
+          <input type="text" class="form-input" id="exportFilename" value="picplain_bild">
         </div>
         <div class="form-group">
           <label class="form-label">Format</label>
@@ -2244,7 +2244,7 @@
         <textarea id="clipboardPasteBox" class="form-input" style="height: 100px; padding:10px; resize:none;" placeholder="Hier einfügen..."></textarea>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" id="btnPasteOwn">Objekt aus Pixel Ink einfügen</button>
+        <button class="btn btn-secondary" id="btnPasteOwn">Objekt aus PicPlain einfügen</button>
         <button class="btn btn-secondary" data-close="modalClipboard">Schließen</button>
       </div>
     </div>
@@ -2465,7 +2465,7 @@
 
       // PixelStudio-Teil: Bildbereich, Einheiten, Willkommenskarte. Funktionen werden unten ergänzt.
       const px = { unit: 'px', dpi: 300, sel: null, drag: null, alpha: false, welcome: true, lastCopy: null, regionBlob: null };
-      // lastCopy = { kind: 'objects' | 'pixel', synced } für die letzte Kopie aus Pixel Ink, solange das Fenster aktiv blieb
+      // lastCopy = { kind: 'objects' | 'pixel', synced } für die letzte Kopie aus PicPlain, solange das Fenster aktiv blieb
       try { const u = JSON.parse(localStorage.getItem('pixelstudio_units')); if (u) [px.unit, px.dpi] = u; } catch {}
       const unitFactor = () => px.unit === 'cm' ? 2.54 / px.dpi : px.unit === 'mm' ? 25.4 / px.dpi : 1;
       const formatVal = (v) => px.unit === 'px' ? `${Math.round(v)} px` : `${(v * unitFactor()).toFixed(2)} ${px.unit}`;
@@ -2591,6 +2591,7 @@
 
       // ==================== LINEALE ====================
       // Nullpunkt ist die obere linke Blattecke, die Teilung folgt Einheit, DPI und Zoom
+      // Die Speicher-Schlüssel behalten den früheren Namen, damit Einstellungen erhalten bleiben
       const RULERS_KEY = 'pixelink_rulers';
       try { document.body.classList.toggle('no-rulers', localStorage.getItem(RULERS_KEY) === '0'); } catch {}
       const RULER = 20;
@@ -5047,7 +5048,7 @@
       // Kopierte Objekte liegen auch in der Zwischenablage des Geräts. Nur so ist beim Einfügen
       // erkennbar, ob inzwischen in einem anderen Programm etwas Neueres kopiert wurde.
       function clipText() {
-        const out = elSvg('svg', { width: state.docW, height: state.docH, viewBox: `0 0 ${state.docW} ${state.docH}`, 'data-pixel-ink': clip.id });
+        const out = elSvg('svg', { width: state.docW, height: state.docH, viewBox: `0 0 ${state.docW} ${state.docH}`, 'data-picplain': clip.id });
         if (clip.defs.length) {
           const d = elSvg('defs');
           d.append(...clip.defs.flatMap(parseSvgNodes));
@@ -5055,7 +5056,7 @@
         }
         out.append(...clip.items.flatMap(parseSvgNodes));
         const text = new XMLSerializer().serializeToString(out);
-        return text.length < 3e5 ? text : `<svg data-pixel-ink="${clip.id}"/>`;
+        return text.length < 3e5 ? text : `<svg data-picplain="${clip.id}"/>`;
       }
       function rememberCopy(kind, write) {
         const last = px.lastCopy = { kind, synced: false };
@@ -5869,7 +5870,7 @@
       // Text aus der Zwischenablage: eigene Objekte oder SVG-Code; false = nichts zum Einfügen
       function pasteText(text) {
         const head = text.slice(0, 2000);
-        const own = head.match(/^<svg[^>]* data-pixel-ink="(\w+)"/);
+        const own = head.match(/^<svg[^>]* data-picplain="(\w+)"/);
         if (own && own[1] === clip.id && clip.items.length) { pasteClipboard(); return true; }
         if (own && text.endsWith(`"${own[1]}"/>`) && !text.includes('viewBox')) return false; // große Kopie aus einem anderen Tab
         if (!/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i.test(head)) return false;
@@ -6585,7 +6586,7 @@
         setObj(pagesId, `<< /Type /Pages /Kids [${pageId} 0 R] /Count 1 >>`);
         const rootId = addObj(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
         const utf16 = Array.from({ length: title.length }, (_, i) => title.charCodeAt(i).toString(16).padStart(4, '0')).join('');
-        const infoId = addObj(`<< /Title <feff${utf16}> /Creator (Pixel Ink) >>`);
+        const infoId = addObj(`<< /Title <feff${utf16}> /Creator (PicPlain) >>`);
 
         // ---- Datei zusammensetzen ----
         const parts = [], offsets = [];
@@ -6639,7 +6640,7 @@
 
       on('btnConfirmExport', 'click', async () => {
         const f = $('exportFormat').value;
-        const name = ($('exportFilename').value.trim() || 'pixel_ink_bild') + '.' + f;
+        const name = ($('exportFilename').value.trim() || 'picplain_bild') + '.' + f;
         closeModal($('modalExport'));
         if (f === 'svg') {
           downloadBlob(new Blob([buildExportSvg(true)], { type: 'image/svg+xml;charset=utf-8' }), name);
