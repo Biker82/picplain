@@ -69,7 +69,8 @@
       } });
 
       // ---------- Dateien aus anderen Apps ----------
-      let incomingFile = null, blankSnap = null;
+      // Erst nach dem Wiederherstellen der letzten Zeichnung annehmen, sonst vermischen sich beide
+      let incomingFile = null, blankSnap = null, started = false;
       // Unverändert seit dem letzten Öffnen von außen: dann geht nichts verloren
       const untouched = () => !!blankSnap &&
         (state.history[state.histIdx] === blankSnap || state.history[state.histIdx - 1] === blankSnap);
@@ -88,6 +89,7 @@
       on('btnIncomingAdd', 'click', () => openIncoming(false));
 
       window.pixelInkIncoming = async () => {
+        if (!started) return;
         const raw = native.takeIncoming();
         if (!raw) return;
         const { id, name, type, error } = JSON.parse(raw);
@@ -130,6 +132,7 @@
       new MutationObserver(syncBars).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
       function startNative() {
+        started = true;
         syncBars();
         native.ready();
         window.pixelInkIncoming();

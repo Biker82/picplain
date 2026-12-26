@@ -70,6 +70,8 @@ swap('  <div class="modal-overlay" id="modalOpenFile">', '''  <div class="modal-
 
   <div class="modal-overlay" id="modalOpenFile">''')
 
+swap("Der Browser gibt das zuletzt Kopierte nicht direkt frei. Drücke <b>Strg + V</b>, auf dem Handy lange ins Feld tippen und „Einfügen“ wählen:",
+     "In der Zwischenablage liegt kein Bild und keine Zeichnung. Falls doch: lange ins Feld tippen und „Einfügen“ wählen.")
 swap("      // ==================== START ====================",
      (HERE / "app.js").read_text(encoding="utf-8")
      + "\n      // ==================== START ====================")

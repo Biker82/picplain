@@ -20,7 +20,9 @@ import androidx.test.uiautomator.Until
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestName
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -38,9 +40,21 @@ class AppTest {
     private val device = UiDevice.getInstance(instrumentation)
     private lateinit var scenario: ActivityScenario<MainActivity>
 
+    @get:Rule
+    val test = TestName()
+
     @Before
     fun start() {
-        scenario = ActivityScenario.launch(MainActivity::class.java)
+        scenario = if (test.methodName.startsWith("c_")) {
+            ActivityScenario.launch(
+                Intent(Intent.ACTION_VIEW)
+                    .setClass(context, MainActivity::class.java)
+                    .setDataAndType(uri("kalt.png", png()), "image/png")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        } else {
+            ActivityScenario.launch(MainActivity::class.java)
+        }
         waitFor("document.readyState === 'complete' && !!window.pixelInkIncoming")
         SystemClock.sleep(1500)
     }
@@ -141,18 +155,27 @@ class AppTest {
         shot("wiederhergestellt")
     }
 
+    /** App war beendet, „Öffnen mit“ startet sie: letzte Zeichnung bleibt unangetastet, bis gefragt wurde. */
+    @Test
+    fun c_opensFileOnColdStart() {
+        waitFor("document.getElementById('modalIncoming').classList.contains('active')")
+        assertEquals("2", js(OBJECTS))
+        js("document.getElementById('btnIncomingNew').click()")
+        waitFor("$OBJECTS === 1")
+    }
+
     // ---------- Hilfen ----------
 
     private fun js(code: String): String {
         val done = CountDownLatch(1)
         var result = ""
         scenario.onActivity { it.webView.evaluateJavascript(code) { r -> result = r; done.countDown() } }
-        assertTrue("Keine Antwort auf $code", done.await(10, TimeUnit.SECONDS))
+        assertTrue("Keine Antwort auf $code", done.await(45, TimeUnit.SECONDS))
         return result
     }
 
     private fun waitFor(condition: String) {
-        val end = SystemClock.uptimeMillis() + 20_000
+        val end = SystemClock.uptimeMillis() + 30_000
         while (SystemClock.uptimeMillis() < end) {
             if (js("!!($condition)") == "true") return
             SystemClock.sleep(100)

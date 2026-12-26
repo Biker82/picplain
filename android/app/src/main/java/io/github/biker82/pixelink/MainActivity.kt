@@ -186,6 +186,8 @@ class MainActivity : ComponentActivity() {
     // ---------- Dateien von außen ----------
 
     private fun receive(intent: Intent) {
+        // Aus „Letzte Apps“ gestartet: Die Datei von damals nicht noch einmal öffnen
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -432,6 +434,11 @@ class MainActivity : ComponentActivity() {
                 cameraRequest = request
                 cameraPermission.launch(Manifest.permission.CAMERA)
             }
+        }
+
+        // Scanner geschlossen, bevor die Erlaubnis beantwortet war
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            if (cameraRequest == request) cameraRequest = null
         }
     }
 
