@@ -15,7 +15,7 @@ run() {
   adb logcat -d -b events | grep -E "am_anr|am_crash|am_kill|input_focus" | tail -40
   return 1
 }
-for name in layoutCameraAndShare opensSavesAndPastes a_drawsThenGoesHome b_restoresDrawing c_opensFileOnColdStart; do
+for name in layoutCameraAndShare opensSavesAndPastes manyPhotosAndSnap a_drawsThenGoesHome b_restoresDrawing c_opensFileOnColdStart; do
   run $name && continue
   # Startet der Emulator seine Google-Play-Dienste neu, beendet Android auch unsere App: einmal wiederholen
   if adb logcat -d -b events | grep -q "am_kill.*picplain.*dying proc com.google.android.gms"; then

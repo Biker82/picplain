@@ -56,8 +56,8 @@ swap("PDF-Modul konnte nicht geladen werden (Internetverbindung nötig)",
 
 # Speichern über den Android-Dialog; die Meldung kommt erst, wenn die Datei wirklich geschrieben ist
 swap("function downloadBlob(blob, filename) {", "function webDownloadBlob(blob, filename) {")
-swap("downloadBlob(new Blob([buildExportSvg(true)], { type: 'image/svg+xml;charset=utf-8' }), name);",
-     "if (!await nativeExport(new Blob([buildExportSvg(true)], { type: 'image/svg+xml' }), name)) return;")
+swap("downloadBlob(new Blob(['<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n', svgBlob], { type: 'image/svg+xml;charset=utf-8' }), name);",
+     "if (!await nativeExport(new Blob(['<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n', svgBlob], { type: 'image/svg+xml' }), name)) { setLoading(false); return; }")
 swap("            downloadBlob(blob, name);\n            toast(rasterized",
      "            if (!await nativeExport(blob, name)) { setLoading(false); return; }\n            toast(rasterized")
 swap("          downloadBlob(blob, name);\n          toast(`Gespeichert",

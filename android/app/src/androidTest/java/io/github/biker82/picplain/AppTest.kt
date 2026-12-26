@@ -144,11 +144,48 @@ class AppTest {
         assertTrue("Teilen-Auswahl fehlt, vorn ist $front ($chooser)", front == "android" || "intentresolver" in front)
     }
 
+    /** Viele große Fotos bleiben bedienbar, und der Fang rastet auch unter dem Finger ein. */
+    @Test
+    fun manyPhotosAndSnap() {
+        js("document.getElementById('tbNew').click()")
+        for (n in 1..12) {
+            val clip = ClipData.newUri(context.contentResolver, "Foto", uri("foto$n.jpg", photo(n)))
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            js("document.getElementById('tbPaste').click()")
+            waitFor("$OBJECTS === $n")
+        }
+        // Vorschauen: zusammen höchstens etwa 32 Millionen Bildpunkte
+        js(
+            "Promise.all($PHOTOS.map(p => new Promise(r => { const i = new Image(); i.onload = () => r(i.naturalWidth * i.naturalHeight); i.src = p; })))" +
+                ".then(a => { window.photoPixels = a.reduce((x, y) => x + y, 0); })"
+        )
+        waitFor("window.photoPixels > 0 && window.photoPixels < 40e6")
+        shot("fotos")
+
+        js("document.getElementById('tbNew').click()")
+        waitFor("$OBJECTS === 0")
+        js("if (document.getElementById('btn-snap').getAttribute('aria-pressed') !== 'true') document.getElementById('btn-snap').click()")
+        js("document.querySelector('[data-tool=rect]').click()")
+        val at = IntArray(2)
+        var size = 0 to 0
+        scenario.onActivity { it.webView.getLocationOnScreen(at); size = it.webView.width to it.webView.height }
+        device.swipe(at[0] + size.first * 31 / 100, at[1] + size.second * 41 / 100, at[0] + size.first * 67 / 100, at[1] + size.second * 58 / 100, 30)
+        waitFor("$OBJECTS === 1")
+        waitFor(
+            "['x', 'y', 'width', 'height'].every(k => { const v = +document.querySelector('.vec-obj rect').getAttribute(k); return v > 0 && v % 20 === 0; })"
+        )
+        shot("fang")
+    }
+
     @Test
     fun a_drawsThenGoesHome() {
         js("document.getElementById('tbNew').click()")
         openWith("form.svg", "image/svg+xml", SVG.toByteArray())
         waitFor("$OBJECTS === 2")
+        val clip = ClipData.newUri(context.contentResolver, "Bild", uri("clip.png", png()))
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        js("document.getElementById('tbPaste').click()")
+        waitFor("$OBJECTS === 3")
         SystemClock.sleep(300)
         device.pressHome()
         SystemClock.sleep(1500)
@@ -156,7 +193,9 @@ class AppTest {
 
     @Test
     fun b_restoresDrawing() {
-        waitFor("$OBJECTS === 2")
+        waitFor("$OBJECTS === 3 && $PHOTOS.length === 1 && $PHOTOS.every(p => p.startsWith('blob:'))")
+        js("{const i = new Image(); i.onload = () => { window.photoWidth = i.naturalWidth; }; i.src = $PHOTOS[0]}")
+        waitFor("window.photoWidth === 300")
         shot("wiederhergestellt")
     }
 
@@ -164,7 +203,7 @@ class AppTest {
     @Test
     fun c_opensFileOnColdStart() {
         waitFor("document.getElementById('modalIncoming').classList.contains('active')")
-        assertEquals("2", js(OBJECTS))
+        assertEquals("3", js(OBJECTS))
         js("document.getElementById('btnIncomingNew').click()")
         waitFor("$OBJECTS === 1")
     }
@@ -215,6 +254,14 @@ class AppTest {
         return java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
+    /** 12 Megapixel wie aus der Handykamera, jedes Mal ein anderes Bild */
+    private fun photo(n: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(4000, 3000, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.HSVToColor(floatArrayOf(n * 29f, 0.6f, 0.9f)))
+        Canvas(bitmap).drawText("Foto $n", 600f, 1700f, Paint().apply { textSize = 900f })
+        return java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it); bitmap.recycle() }.toByteArray()
+    }
+
     private fun pdf(): ByteArray {
         val doc = PdfDocument()
         val page = doc.startPage(PdfDocument.PageInfo.Builder(300, 400, 1).create())
@@ -232,6 +279,7 @@ class AppTest {
 
     private companion object {
         const val OBJECTS = "document.querySelectorAll('g.vec-obj').length"
+        const val PHOTOS = "[...document.querySelectorAll('#drawing-layer image')].map(i => i.getAttribute('href') || '')"
         const val TOASTS = "[...document.querySelectorAll('.toast')].map(t => t.textContent).join()"
         const val SVG = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='400'>" +
             "<rect x='30' y='40' width='120' height='120' fill='#ef4444'/><circle cx='190' cy='260' r='70' fill='#2563eb'/></svg>"

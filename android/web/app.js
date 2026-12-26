@@ -41,9 +41,18 @@
 
       // ---------- Zwischenablage ----------
       // Die WebView gibt Bilder in der Zwischenablage nicht frei, deshalb läuft alles über Android
+      window.ClipboardItem ??= class {
+        constructor(data) { this.data = data; }
+        get types() { return Object.keys(this.data); }
+        async getType(type) { return this.data[type]; }
+      };
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
         async writeText(text) { if (!native.copyText(text)) throw new Error('Text zu groß'); },
         async write(items) {
+          if (items[0].types.includes('text/plain')) {
+            await this.writeText(await (await items[0].getType('text/plain')).text());
+            return;
+          }
           const blob = await items[0].getType('image/png');
           await sendBlob(blob, 'Ausschnitt.png');
           native.copyImage();
