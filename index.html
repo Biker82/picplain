@@ -2505,7 +2505,7 @@
 
       // Zwischenablage: { items: [SVG-Text], defs: [SVG-Text], pastes }
       const CLIP_KEY = 'inkweb_mobile_clipboard';
-      const clip = { items: [], defs: [], pastes: 0, id: '' };
+      const clip = { items: [], defs: [], keys: new Set(), pastes: 0, id: '' }; // keys: verwendete Fotos
       try {
         const saved = JSON.parse(localStorage.getItem(CLIP_KEY));
         if (saved && Array.isArray(saved.items)) Object.assign(clip, { items: saved.items, defs: saved.defs || [], id: saved.id || '' });
@@ -3111,72 +3111,215 @@
       // werden dabei nicht bei jedem Schritt erneut als Text kopiert.
       const vault = document.implementation.createHTMLDocument('');
 
-      // Eingebettete Fotos sind oft mehrere MB groß. Verlauf und Speicherstand enthalten nur einen
-      // Schlüssel (data-pi-img), die Bilddaten selbst liegen einmal in imgData.
-      const imgData = new Map();        // Schlüssel -> data-URL
-      const imgKeys = new WeakMap();    // Element -> Schlüssel
+      // Eingebettete Fotos sind oft mehrere MB groß und entpackt 50 MB und mehr. Die Originale liegen
+      // deshalb einmal als Blob in pics. Zeichnung, Verlauf, Zwischenablage und Speicherstand enthalten
+      // nur den Schlüssel (data-pi-img). Auf dem Blatt zeigt href eine Vorschau, die bei vielen Fotos
+      // kleiner ist als das Original. Speichern, Export und Zuschneiden nehmen immer das Original.
+      const pics = new Map();           // Schlüssel -> { blob, w, h, view, viewPx }
       const XLINK = 'http://www.w3.org/1999/xlink';
+      const PIC = 'data-pi-img';        // Wert: Schlüssel, mit x: davor bei xlink:href
+      const picKey = (el) => (el.getAttribute(PIC) || '').replace(/^x:/, '');
+      const picsIn = (root) => Array.from(root.querySelectorAll(`[${PIC}]`));
       const hrefAttr = (el) => el.getAttributeNode('href') || el.getAttributeNodeNS(XLINK, 'href');
-      const heavyIn = (root) => Array.from(root.querySelectorAll('[*|href^="data:"]')).filter(el => hrefAttr(el).value.length > 4000);
+      const newPicKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+      function setPicHref(el, url) {
+        const old = hrefAttr(el);
+        if (old && old.value === url) return;
+        if (el.getAttribute(PIC).startsWith('x:')) el.setAttributeNS(XLINK, 'xlink:href', url); else el.setAttribute('href', url);
+      }
+      function dropPicHref(el) { el.removeAttribute('href'); el.removeAttributeNS(XLINK, 'href'); }
 
-      function imgKeyOf(el) {
-        const data = hrefAttr(el).value;
-        let key = imgKeys.get(el);
-        if (!key || !imgData.has(key)) {
-          key = null;
-          for (const [k, v] of imgData) if (v.length === data.length && v === data) { key = k; break; }
-          if (!key) {
-            key = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
-            imgData.set(key, data);
-          }
-          imgKeys.set(el, key);
+      function dataUrlToBlob(url) {
+        const m = url.slice(0, 200).match(/^data:([^,;]*)([^,]*),/);
+        if (!m) return null;
+        try {
+          const body = url.slice(m[0].length);
+          if (!/;base64$/i.test(m[2])) return new Blob([decodeURIComponent(body)], { type: m[1] });
+          const bin = atob(/[%\s]/.test(body) ? decodeURIComponent(body).replace(/\s+/g, '') : body);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new Blob([bytes], { type: m[1] });
+        } catch { return null; }
+      }
+
+      // Neu eingefügte Bilddaten aus der Zeichnung in pics übernehmen
+      function absorbPics() {
+        const seen = new Map();
+        for (const root of [drawingLayer, importedDefs]) {
+          root.querySelectorAll('[*|href^="data:"]').forEach(el => {
+            const h = hrefAttr(el), data = h.value;
+            if (data.length <= 4000) return;
+            let key = seen.get(data);
+            if (!key) {
+              const blob = dataUrlToBlob(data);
+              if (!blob) return;
+              pics.set(key = newPicKey(), { blob });
+              seen.set(data, key);
+            }
+            el.setAttribute(PIC, (h.namespaceURI ? 'x:' : '') + key);
+            el.removeAttributeNode(h);
+          });
         }
-        return key;
+        showPics();
+      }
+
+      // Nur Bilder mit fester Größe dürfen eine kleinere Vorschau bekommen, sonst ändert sich ihr Maß
+      const scalable = (el) => el.localName === 'image' && el.hasAttribute('width') && el.hasAttribute('height');
+      const originalUrl = (pic) => pic.url || (pic.url = URL.createObjectURL(pic.blob));
+
+      function showPics() {
+        for (const root of [drawingLayer, importedDefs]) {
+          picsIn(root).forEach(el => {
+            const pic = pics.get(picKey(el));
+            if (!pic) return;
+            const url = scalable(el) ? pic.view : originalUrl(pic);
+            if (url) setPicHref(el, url);
+          });
+        }
+        fitPics();
+      }
+
+      // So viele entpackte Bildpunkte dürfen alle Vorschauen zusammen haben (4 Byte je Punkt)
+      const PIC_BUDGET = (navigator.deviceMemory || 8) <= 4 || matchMedia('(pointer: coarse)').matches ? 32e6 : 64e6;
+      const PIC_CAPS = [Infinity, 12e6, 8e6, 6e6, 4e6, 3e6, 2e6, 1.4e6, 1e6, 7e5, 5e5, 3.5e5, 2.5e5, 1.6e5, 1e5, 6e4, 3e4];
+      const picCap = (sizes, budget) => PIC_CAPS.find(c => sizes.reduce((n, v) => n + Math.min(v, c), 0) <= budget) || 3e4;
+      const isVector = (pic) => /svg/.test(pic.blob.type);
+
+      async function measurePic(pic) {
+        if (pic.w) return;
+        try {
+          const img = await loadImg(originalUrl(pic));
+          pic.w = img.naturalWidth || 1; pic.h = img.naturalHeight || 1;
+        } catch { pic.w = pic.h = 1; }
+      }
+
+      // Kopie mit höchstens maxPx Bildpunkten
+      async function shrinkPic(pic, maxPx, quality) {
+        const img = await loadImg(originalUrl(pic));
+        const k = Math.sqrt(maxPx / (pic.w * pic.h));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(pic.w * k));
+        c.height = Math.max(1, Math.round(pic.h * k));
+        const ctx = c.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        img.removeAttribute('src');
+        if (pic.alpha === undefined) pic.alpha = pic.blob.type !== 'image/jpeg' && hasAlpha(c);
+        const blob = await new Promise(res => c.toBlob(res, pic.alpha ? 'image/png' : 'image/jpeg', quality));
+        c.width = c.height = 0;
+        if (!blob) throw new Error('Vorschau nicht möglich');
+        return blob;
+      }
+
+      async function makeView(pic, cap) {
+        const full = pic.w * pic.h, old = pic.view;
+        if (isVector(pic) || full <= cap) { pic.view = originalUrl(pic); pic.viewPx = full; }
+        else {
+          try { pic.view = URL.createObjectURL(await shrinkPic(pic, cap, 0.88)); pic.viewPx = cap; }
+          catch { pic.view = originalUrl(pic); pic.viewPx = full; pic.fixed = true; }
+        }
+        if (old && old !== pic.url && old !== pic.view) setTimeout(() => URL.revokeObjectURL(old), 10000);
+      }
+
+      const livePics = () => new Set([...picsIn(drawingLayer), ...picsIn(importedDefs)].map(picKey).filter(k => pics.has(k)));
+      const capFor = (list) => picCap(list.filter(p => !isVector(p)).map(p => p.w * p.h), PIC_BUDGET);
+
+      // Vorschauen nacheinander an die Zahl der Bilder anpassen
+      let fitting = false, fitAgain = false;
+      async function fitPics() {
+        if (fitting) { fitAgain = true; return; }
+        fitting = true;
+        try {
+          do {
+            fitAgain = false;
+            const list = Array.from(livePics(), k => [k, pics.get(k)]);
+            for (const [, pic] of list) await measurePic(pic);
+            const cap = capFor(list.map(l => l[1]));
+            for (const [key, pic] of list) {
+              if (fitAgain && pic.view) continue;
+              const want = Math.min(pic.w * pic.h, cap);
+              if (pic.view && (pic.fixed || isVector(pic) || (pic.viewPx <= want * 1.05 && pic.viewPx >= want * 0.45))) continue;
+              await makeView(pic, cap);
+              for (const root of [drawingLayer, importedDefs]) {
+                picsIn(root).forEach(el => { if (picKey(el) === key && scalable(el)) setPicHref(el, pic.view); });
+              }
+            }
+          } while (fitAgain);
+        } catch (err) { console.error(err); }
+        fitting = false;
+      }
+
+      // Bild vorbereiten, bevor es auf das Blatt kommt. Dasselbe Bild wird nur einmal abgelegt.
+      async function preparePic(blob, w, h) {
+        for (const [key, pic] of pics) {
+          if (pic.blob.size !== blob.size || pic.blob.type !== blob.type) continue;
+          const [a, b] = await Promise.all([pic.blob.arrayBuffer(), blob.arrayBuffer()]);
+          const x = new Uint8Array(a), y = new Uint8Array(b);
+          if (x.every((v, i) => v === y[i])) return { key, pic };
+        }
+        const pic = { blob, w, h };
+        const live = Array.from(livePics(), k => pics.get(k)).filter(p => p.w);
+        await makeView(pic, capFor([...live, pic]));
+        return { key: newPicKey(), pic };
+      }
+      function picElement({ key, pic }, attrs) {
+        if (!pics.has(key)) pics.set(key, pic);
+        return elSvg('image', { [PIC]: key, href: pic.view || originalUrl(pic), ...attrs });
       }
 
       // Kopie ohne Bilddaten; keys sammelt die verwendeten Schlüssel
       function slimClone(root, keys) {
-        const heavy = new Set(heavyIn(root));
-        if (!heavy.size) return vault.importNode(root, true);
-        const path = new Set();
-        heavy.forEach(el => { for (let n = el; n && !path.has(n); n = n === root ? null : n.parentNode) path.add(n); });
-        const copy = (n) => {
-          if (!path.has(n)) return vault.importNode(n, true);
-          let c;
-          if (heavy.has(n)) {
-            const h = hrefAttr(n), key = imgKeyOf(n);
-            keys.add(key);
-            c = vault.createElementNS(n.namespaceURI, n.localName);
-            for (const a of n.attributes) if (a !== h) c.setAttributeNS(a.namespaceURI, a.name, a.value);
-            c.setAttribute('data-pi-img', (h.namespaceURI ? 'x:' : '') + key);
-          } else c = vault.importNode(n, false);
-          n.childNodes.forEach(k => c.appendChild(copy(k)));
-          return c;
-        };
-        return copy(root);
+        const c = vault.importNode(root, true);
+        [c, ...picsIn(c)].forEach(el => {
+          if (!el.hasAttribute(PIC)) return;
+          if (keys) keys.add(picKey(el));
+          dropPicHref(el);
+        });
+        return c;
       }
 
-      // Bilddaten wieder einsetzen. Bereits angezeigte Bilder (reuse) werden weiterverwendet,
-      // damit der Browser sie nicht neu entpacken muss.
-      function fillImages(root, data, reuse = []) {
-        root.querySelectorAll('[data-pi-img]').forEach(c => {
-          const mark = c.getAttribute('data-pi-img'), x = mark.startsWith('x:'), key = x ? mark.slice(2) : mark;
-          c.removeAttribute('data-pi-img');
-          const i = reuse.findIndex(el => imgKeys.get(el) === key && el.localName === c.localName && !hrefAttr(el).namespaceURI === !x);
-          if (i >= 0) {
-            const [el] = reuse.splice(i, 1), h = hrefAttr(el);
-            Array.from(el.attributes).forEach(a => { if (a !== h) el.removeAttributeNode(a); });
-            for (const a of c.attributes) el.setAttributeNS(a.namespaceURI, a.name, a.value);
-            el.replaceChildren(...c.childNodes);
-            c.replaceWith(el);
-          } else if (data.has(key)) {
-            if (x) c.setAttributeNS(XLINK, 'xlink:href', data.get(key)); else c.setAttribute('href', data.get(key));
-            imgKeys.set(c, key);
-          }
+      // SVG samt Originalbildern als Datei. Die Bilder werden einzeln angehängt, damit nie
+      // alle zusammen als ein einziger Text im Speicher stehen.
+      async function svgToBlob(root, source = async (key) => pics.get(key).blob) {
+        const mark = 'data:,' + newPicKey() + '-'; // data: löst beim Setzen keine Netzanfrage aus
+        const found = picsIn(root);
+        found.forEach(el => {
+          const key = picKey(el);
+          dropPicHref(el);
+          if (pics.has(key)) setPicHref(el, mark + key + '.');
+          el.removeAttribute(PIC);
         });
+        const pieces = new XMLSerializer().serializeToString(root).split(new RegExp(mark + '(\\w+)\\.'));
+        const done = new Map(), parts = [];
+        for (let i = 0; i < pieces.length; i++) {
+          if (i % 2 === 0) { parts.push(pieces[i]); continue; }
+          const key = pieces[i];
+          if (!done.has(key)) {
+            const blob = await source(key);
+            done.set(key, blob ? new Blob([await readAsDataUrl(blob)]) : '');
+          }
+          parts.push(done.get(key));
+        }
+        return new Blob(parts, { type: 'image/svg+xml' });
+      }
+
+      // Bilder für die Ausgabe als Pixelbild: nicht größer, als sie dort erscheinen
+      async function picSource(need, budget) {
+        const list = Array.from(need).filter(([k]) => pics.has(k));
+        for (const [k] of list) await measurePic(pics.get(k));
+        const size = ([k, px]) => { const p = pics.get(k); return isVector(p) ? 0 : Math.min(px, p.w * p.h); };
+        const cap = picCap(list.map(size), budget);
+        const want = new Map(list.map(l => [l[0], Math.min(cap, size(l))]));
+        return async (key) => {
+          const pic = pics.get(key), v = want.get(key);
+          if (v === undefined) return null; // nicht im Ausschnitt
+          if (isVector(pic) || v > pic.w * pic.h * 0.8) return pic.blob;
+          return shrinkPic(pic, v, 0.95).catch(() => pic.blob);
+        };
       }
 
       function pushHistory() {
+        absorbPics();
         const keys = new Set();
         const cur = state.history[state.histIdx];
         const snap = {
@@ -3194,7 +3337,11 @@
         state.history.push(snap);
         if (state.history.length > state.maxHistory) state.history.shift();
         else state.histIdx++;
-        for (const k of imgData.keys()) if (!state.history.some(h => h.keys.has(k))) imgData.delete(k);
+        for (const [k, pic] of pics) {
+          if (clip.keys.has(k) || state.history.some(h => h.keys.has(k))) continue;
+          pics.delete(k);
+          setTimeout(() => [pic.url, pic.view].forEach(u => u && URL.revokeObjectURL(u)), 10000);
+        }
         updateUndoUI();
         px.updateStatus();
         scheduleSave();
@@ -3208,11 +3355,26 @@
         const selBefore = getSelection().map(g => g.getAttribute('data-id'));
         const swap = (live, snap) => {
           const c = document.importNode(snap, true);
-          fillImages(c, imgData, heavyIn(live));
+          // Bereits angezeigte Bilder weiterverwenden, damit der Browser sie nicht neu entpacken muss
+          const reuse = new Map();
+          picsIn(live).forEach(el => {
+            const k = el.localName + el.getAttribute(PIC);
+            if (reuse.has(k)) reuse.get(k).push(el); else reuse.set(k, [el]);
+          });
+          picsIn(c).forEach(n => {
+            const el = (reuse.get(n.localName + n.getAttribute(PIC)) || []).pop();
+            if (!el) return;
+            const h = hrefAttr(el);
+            Array.from(el.attributes).forEach(a => { if (a !== h) el.removeAttributeNode(a); });
+            for (const a of n.attributes) el.setAttributeNS(a.namespaceURI, a.name, a.value);
+            el.replaceChildren(...n.childNodes);
+            n.replaceWith(el);
+          });
           live.replaceChildren(...c.childNodes);
         };
         swap(drawingLayer, s.drawing);
         swap(importedDefs, s.defs);
+        showPics();
         setDocSize(s.docW, s.docH);
         state.activeLayerId = s.activeLayerId;
         normalizeLayers();
@@ -3256,9 +3418,8 @@
         clearTimeout(saveTimer);
         saveTimer = 0;
         const keys = new Set();
-        const slim = [drawingLayer, importedDefs].map(n => slimClone(n, keys).innerHTML);
-        const images = Array.from(keys, k => [k, imgData.get(k)]);
-        const pack = (full) => JSON.stringify({
+        const slim = [drawingLayer, importedDefs].map(n => slimClone(n, keys));
+        const pack = ([drawing, defs], images) => JSON.stringify({
           savedAt: Date.now(),
           docW: state.docW,
           docH: state.docH,
@@ -3266,32 +3427,46 @@
           alpha: px.alpha,
           idCounter: state.idCounter,
           activeLayerId: state.activeLayerId,
-          drawing: full ? drawingLayer.innerHTML : slim[0],
-          defs: full ? importedDefs.innerHTML : slim[1],
-          images: full ? undefined : images.map(([k]) => k)
+          drawing, defs, images
         });
-        // Mit Fotos in IndexedDB, dort wird jedes Foto nur einmal geschrieben. Beim Schließen der
-        // Seite bleibt dafür keine Zeit, dann möglichst alles sofort in localStorage.
-        const size = images.reduce((n, [, d]) => n + d.length, 0);
-        if (!size || (closing === true && size < 4e6)) {
-          try { localStorage.setItem(STORAGE_KEY, pack(true)); return; } catch {}
-        }
+        const json = pack(slim.map(n => n.innerHTML), [...keys]);
+        const images = Array.from(keys, k => [k, pics.get(k)]).filter(i => i[1]);
+        const toLocal = () => { try { localStorage.setItem(STORAGE_KEY, json); return true; } catch { return false; } };
+        // Beim Schließen der Seite bleibt keine Zeit, dann die Zeichnung sofort ablegen.
+        // Die Fotos stehen meist schon seit dem Einfügen in IndexedDB.
+        if ((closing === true || !keys.size) && toLocal() && !keys.size) return;
         try {
           await idb('readwrite', s => {
             const q = s.getAllKeys();
             q.onsuccess = () => {
-              images.forEach(([k, d]) => { if (!q.result.includes('img:' + k)) s.put(d, 'img:' + k); });
+              images.forEach(([k, pic]) => { if (!q.result.includes('img:' + k)) s.put(pic.blob, 'img:' + k); });
               q.result.forEach(k => { if (k.startsWith('img:') && !keys.has(k.slice(4))) s.delete(k); });
-              s.put(pack(false), STORAGE_KEY);
+              s.put(json, STORAGE_KEY);
             };
             return q;
           });
-          try { localStorage.removeItem(STORAGE_KEY); } catch {}
+          if (closing !== true) try { localStorage.removeItem(STORAGE_KEY); } catch {}
         } catch {
-          try { localStorage.setItem(STORAGE_KEY, pack(true)); return; } catch {}
+          try { // ohne IndexedDB: kleine Bilder mit in den Text
+            if (images.reduce((n, [, p]) => n + p.blob.size, 0) > 4e6) throw new Error('zu groß');
+            const full = [];
+            for (const n of slim) full.push(await inlinePics(n));
+            localStorage.setItem(STORAGE_KEY, pack(full));
+            return;
+          } catch {}
           if (!saveWarned) toast('Automatisches Speichern nicht möglich – bitte als SVG sichern');
           saveWarned = true;
         }
+      }
+
+      // Inhalt als Text mit eingebetteten Originalen, nur für kleine Mengen
+      async function inlinePics(root) {
+        for (const el of picsIn(root)) {
+          const pic = pics.get(picKey(el));
+          if (pic) setPicHref(el, await readAsDataUrl(pic.blob));
+          el.removeAttribute(PIC);
+        }
+        return root.innerHTML;
       }
 
       async function loadAutoState() {
@@ -3315,8 +3490,12 @@
         state.activeLayerId = data.activeLayerId || null;
         drawingLayer.innerHTML = data.drawing || '';
         importedDefs.innerHTML = data.defs || '';
-        stored.forEach((d, k) => { if (d) imgData.set(k, d); });
-        [drawingLayer, importedDefs].forEach(n => fillImages(n, imgData));
+        // Ältere Stände enthalten die Fotos noch als Text
+        stored.forEach((d, k) => {
+          const blob = typeof d === 'string' ? dataUrlToBlob(d) : d;
+          if (blob) pics.set(k, { blob });
+        });
+        showPics();
         return true;
       }
 
@@ -5004,9 +5183,9 @@
           for (const m of text.matchAll(/url\((?:&quot;|["'])?#([^"')&]+)|href="#([^"]+)"/g)) {
             const id = m[1] || m[2];
             const el = !found.has(id) && Array.from(importedDefs.children).find(c => c.id === id || c.querySelector(`#${CSS.escape(id)}`));
-            if (el && !Array.from(found.values()).includes(el.outerHTML)) {
-              found.set(id, el.outerHTML);
-              scan(el.outerHTML);
+            if (el && !Array.from(found.values()).includes(slimClone(el).outerHTML)) {
+              found.set(id, slimClone(el).outerHTML);
+              scan(found.get(id));
             }
           }
         };
@@ -5025,29 +5204,44 @@
         const objs = getSelection();
         if (!objs.length) return;
         clip.items = objs.map(g => {
-          const c = g.cloneNode(true);
+          const c = slimClone(g);
           c.style.display = '';
           if (!c.getAttribute('style')) c.removeAttribute('style');
           return c.outerHTML;
         });
         clip.defs = referencedDefs(clip.items.join(''));
+        clip.keys = new Set([...clip.items, ...clip.defs].flatMap(m => Array.from(m.matchAll(/data-pi-img="(?:x:)?(\w+)"/g), k => k[1])));
         clip.pastes = 0;
         clip.id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-        rememberCopy('objects', () => navigator.clipboard.writeText(clipText())).catch(() => {});
-        // Bis 1 MB merken, damit Einfügen auch nach einem Neustart geht
-        try {
-          const json = JSON.stringify({ items: clip.items, defs: clip.defs, id: clip.id });
-          if (json.length < 1e6) localStorage.setItem(CLIP_KEY, json);
-          else localStorage.removeItem(CLIP_KEY);
-        } catch {}
+        const bytes = Array.from(clip.keys, k => pics.get(k)?.blob.size || 0).reduce((a, b) => a + b, 0);
+        rememberCopy('objects', () => {
+          if (!clip.keys.size || bytes > 2e5) return navigator.clipboard.writeText(clipText(!!clip.keys.size));
+          const text = svgToBlob(clipSvg()).then(b => b.text());
+          return navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) })]);
+        }).catch(() => {});
+        storeClip(bytes);
         updateFloatingPills();
         haptic(10);
         toast(objs.length > 1 ? `${objs.length} Objekte kopiert` : 'Objekt kopiert');
       }
 
+      // Bis 1 MB merken, damit Einfügen auch nach einem Neustart geht
+      async function storeClip(bytes) {
+        const { id } = clip;
+        try {
+          localStorage.removeItem(CLIP_KEY);
+          if (bytes > 7e5) return;
+          const full = async (m) => { const box = vault.importNode(elSvg('g'), false); box.innerHTML = m; return inlinePics(box); };
+          const [items, defs] = clip.keys.size
+            ? await Promise.all([clip.items, clip.defs].map(l => Promise.all(l.map(full)))) : [clip.items, clip.defs];
+          const json = JSON.stringify({ items, defs, id });
+          if (id === clip.id && json.length < 1e6) localStorage.setItem(CLIP_KEY, json);
+        } catch {}
+      }
+
       // Kopierte Objekte liegen auch in der Zwischenablage des Geräts. Nur so ist beim Einfügen
       // erkennbar, ob inzwischen in einem anderen Programm etwas Neueres kopiert wurde.
-      function clipText() {
+      function clipSvg() {
         const out = elSvg('svg', { width: state.docW, height: state.docH, viewBox: `0 0 ${state.docW} ${state.docH}`, 'data-picplain': clip.id });
         if (clip.defs.length) {
           const d = elSvg('defs');
@@ -5055,8 +5249,11 @@
           out.appendChild(d);
         }
         out.append(...clip.items.flatMap(parseSvgNodes));
-        const text = new XMLSerializer().serializeToString(out);
-        return text.length < 3e5 ? text : `<svg data-picplain="${clip.id}"/>`;
+        return out;
+      }
+      function clipText(large) {
+        const text = large ? '' : new XMLSerializer().serializeToString(clipSvg());
+        return text && text.length < 3e5 ? text : `<svg data-picplain="${clip.id}"/>`;
       }
       function rememberCopy(kind, write) {
         const last = px.lastCopy = { kind, synced: false };
@@ -5068,7 +5265,7 @@
         if (!clip.items.length || !canDraw()) return;
         if (state.tool !== 'select') setTool('select');
         clip.defs.flatMap(parseSvgNodes).forEach(d => {
-          const known = Array.from(importedDefs.children).some(c => d.id ? c.id === d.id : c.isEqualNode(d));
+          const known = Array.from(importedDefs.children).some(c => d.id ? c.id === d.id : slimClone(c).isEqualNode(slimClone(d)));
           if (!known) importedDefs.appendChild(d);
         });
         const layer = activeLayer();
@@ -5248,12 +5445,14 @@
       const OBJ_TAGS = new Set(['path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline', 'line', 'text', 'g', 'image', 'use', 'a', 'switch', 'svg']);
       const DEF_TAGS = new Set(['style', 'lineargradient', 'radialgradient', 'clippath', 'mask', 'pattern', 'filter', 'marker', 'symbol']);
 
-      function importSvgText(text) {
+      function importSvgText(text, blobs = new Map()) {
         const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
         const root = doc.documentElement;
         if (doc.querySelector('parsererror') || root.localName !== 'svg') { toast('Ungültige SVG-Datei'); return; }
         sanitizeSvg(root);
         prefixIds(root);
+        picsIn(root).forEach(el => { if (!blobs.has(picKey(el))) el.removeAttribute(PIC); });
+        blobs.forEach((blob, k) => pics.set(k, { blob }));
 
         let w = parseFloat(root.getAttribute('width'));
         let h = parseFloat(root.getAttribute('height'));
@@ -5358,28 +5557,82 @@
         return l;
       }
 
+      // Datei stückweise lesen und eingebettete Bilder gleich als Blob ablegen. Als ein einziger Text
+      // wären Zeichnungen mit vielen Fotos zu groß für den Browser.
+      async function readSvgFile(file) {
+        const found = new Map(), known = new Map();
+        const head = /((?:xlink:)?)href\s*=\s*(["'])data:(image\/(?:png|jpe?g|gif|webp));base64,/i;
+        const step = 4 * 1024 * 1024, dec = new TextDecoder();
+        let out = '', rest = '', open = null;
+        const clean = (t) => t.replace(/&#(?:10|13|9|x0?[AD9]);|\s+/gi, '');
+        const bytes = (b64) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+        for (let pos = 0; pos < file.size; pos += step) {
+          const last = pos + step >= file.size;
+          rest += dec.decode(await file.slice(pos, pos + step).arrayBuffer(), { stream: !last });
+          for (;;) {
+            if (open) {
+              const end = rest.indexOf(open.quote);
+              // Zeichenverweise und Vierergruppen am Rand eines Stücks nicht zerteilen
+              let raw = end >= 0 ? rest.slice(0, end) : rest.slice(0, Math.max(0, rest.length - 8));
+              if (end < 0 && raw.lastIndexOf('&') > raw.length - 8) raw = raw.slice(0, raw.lastIndexOf('&'));
+              rest = rest.slice(raw.length);
+              const b64 = open.carry + clean(raw), n = end >= 0 ? b64.length : b64.length - b64.length % 4;
+              open.parts.push(bytes(b64.slice(0, n)));
+              open.carry = b64.slice(n);
+              if (end < 0) break;
+              rest = rest.slice(1);
+              const blob = new Blob(open.parts, { type: open.type });
+              // Kopien desselben Bildes nur einmal behalten
+              const id = blob.size + open.type + await digest(blob);
+              if (!known.has(id)) { const key = newPicKey(); known.set(id, key); found.set(key, blob); }
+              out += `${PIC}="${open.x ? 'x:' : ''}${known.get(id)}"`;
+              open = null;
+            } else {
+              const m = head.exec(rest);
+              if (m) {
+                out += rest.slice(0, m.index);
+                rest = rest.slice(m.index + m[0].length);
+                open = { quote: m[2], x: !!m[1], type: m[3].toLowerCase().replace('jpg', 'jpeg'), parts: [], carry: '' };
+              } else {
+                const keep = last ? 0 : Math.min(100, rest.length);
+                out += rest.slice(0, rest.length - keep);
+                rest = rest.slice(rest.length - keep);
+                break;
+              }
+            }
+          }
+        }
+        return [out, found];
+      }
+      async function digest(blob) {
+        const u = new Uint8Array(await blob.arrayBuffer());
+        let a = 0x811c9dc5, b = 0x1b873593;
+        for (let i = 0; i < u.length; i++) { a = Math.imul(a ^ u[i], 0x01000193); b = Math.imul(b ^ u[i], 0x5bd1e995) + i | 0; }
+        return `-${a >>> 0}-${b >>> 0}`;
+      }
+
       async function openSvgFile(file) {
-        try { importSvgText(await file.text()); }
+        try { importSvgText(...await readSvgFile(file)); }
         catch (err) { console.error(err); toast('Fehler beim Öffnen der SVG'); }
       }
 
-      function buildExportSvg(transparent) {
+      function exportSvg(transparent) {
         const out = elSvg('svg', { width: state.docW, height: state.docH, viewBox: `0 0 ${state.docW} ${state.docH}` });
         if (importedDefs.children.length > 0) {
-          const d = importedDefs.cloneNode(true);
+          const d = slimClone(importedDefs);
           d.removeAttribute('id');
           out.appendChild(d);
         }
         if (!transparent) out.appendChild(elSvg('rect', { width: '100%', height: '100%', fill: '#ffffff' }));
         getLayers().forEach(l => {
-          const c = l.cloneNode(true);
+          const c = slimClone(l);
           // Auch Inkscape erkennt die Gruppen damit als Ebenen
           c.setAttributeNS(INK_NS, 'inkscape:groupmode', 'layer');
           c.setAttributeNS(INK_NS, 'inkscape:label', l.getAttribute('data-name'));
           if (isLockedAttr(l)) c.setAttributeNS(SODI_NS, 'sodipodi:insensitive', 'true');
           out.appendChild(c);
         });
-        return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(out);
+        return out;
       }
 
       function downloadBlob(blob, filename) {
@@ -5784,7 +6037,7 @@
       }
 
       // Auf einem leeren Blatt bestimmt das Bild die Blattgröße, sonst kommt es als Objekt dazu
-      function addRaster(href, w, h, name, { opacity = 1, template = false } = {}) {
+      function addRaster(src, w, h, name, { opacity = 1, template = false } = {}) {
         const fresh = !hasObjects() && !state.docChosen;
         let x = 0, y = 0, iw = w, ih = h;
         if (fresh) setDocSize(w, h);
@@ -5794,13 +6047,15 @@
           iw = w * k; ih = h * k;
           x = (state.docW - iw) / 2; y = (state.docH - ih) / 2;
         }
+        const box = { x, y, width: iw, height: ih, preserveAspectRatio: 'none' };
+        const image = typeof src === 'string' ? elSvg('image', { href: src, ...box }) : picElement(src, box);
         let layer;
         if (template) { // Vorlage auf eigener Ebene ganz unten; gezeichnet wird weiter auf der aktiven
           activeLayer();
           layer = makeLayer(name + ' (Vorlage)');
           drawingLayer.prepend(layer);
         } else layer = usableLayer();
-        const g = wrapObj(elSvg('image', { href, x, y, width: iw, height: ih, preserveAspectRatio: 'none' }), 'Bild', name, layer);
+        const g = wrapObj(image, 'Bild', name, layer);
         g.setAttribute('opacity', String(opacity));
         if (template) g.setAttribute('data-locked', 'true');
         px.setRegion(null);
@@ -5812,12 +6067,20 @@
 
       async function openImageBlob(blob, name = 'Bild') {
         try {
-          let href = await readAsDataUrl(blob);
-          const img = await loadImg(href);
+          // Eigene Kopie, damit die Datei danach verschoben oder gelöscht werden darf
+          let data = new Blob([await blob.arrayBuffer()], { type: blob.type });
+          const url = URL.createObjectURL(data);
+          let img;
+          try { img = await loadImg(url); } finally { URL.revokeObjectURL(url); }
+          const w = img.naturalWidth, h = img.naturalHeight;
           // Unkomprimierte Formate kompakt ablegen
-          if (!/^data:image\/(png|jpeg|gif|webp)/.test(href)) href = toCanvas(img).toDataURL('image/png');
+          if (!/^image\/(png|jpeg|gif|webp)$/.test(data.type)) {
+            data = await new Promise(res => toCanvas(img).toBlob(res, 'image/png'));
+            if (!data) throw new Error('Bild nicht lesbar');
+          }
+          const pic = await preparePic(data, w, h);
           if (!hasObjects()) px.alpha = hasAlpha(img);
-          const fresh = addRaster(href, img.naturalWidth, img.naturalHeight, name.replace(/\.[^.]+$/, '') || 'Bild');
+          const fresh = addRaster(pic, w, h, name.replace(/\.[^.]+$/, '') || 'Bild');
           toast(fresh ? 'Bild geöffnet' : 'Bild als Objekt eingefügt');
         } catch (err) {
           console.error(err);
@@ -6054,7 +6317,23 @@
 
       // ---------- Zeichnung als Pixelbild rendern ----------
       async function renderDrawing(rect, scale, transparent) {
-        const doc = new DOMParser().parseFromString(buildExportSvg(transparent), 'image/svg+xml').documentElement;
+        // Wie viele Bildpunkte braucht jedes Foto in der Ausgabe?
+        const need = new Map();
+        const p0 = clientToWorld(0, 0), p1 = clientToWorld(1, 1), unit = p1.x - p0.x;
+        picsIn(drawingLayer).forEach(el => {
+          const r = el.getBoundingClientRect(), key = picKey(el);
+          const box = { x: p0.x + r.x * unit, y: p0.y + r.y * unit, w: r.width * unit, h: r.height * unit };
+          if (!overlap(box, rect)) return;
+          if (!scalable(el)) { need.set(key, Infinity); return; }
+          const pic = pics.get(key), m = el.getScreenCTM();
+          const w = el.width.baseVal.value * Math.hypot(m.a, m.b) * unit * scale, h = el.height.baseVal.value * Math.hypot(m.c, m.d) * unit * scale;
+          // Bei verzerrten Bildern zählt die Seite mit der größeren Dichte
+          const k = pic && pic.w ? Math.max(w / pic.w, h / pic.h) : Infinity;
+          need.set(key, Math.max(need.get(key) || 0, k * k * (pic?.w * pic?.h || 1)));
+        });
+        picsIn(importedDefs).forEach(el => need.set(picKey(el), Infinity));
+        const source = await picSource(need, 150e6);
+        const doc = exportSvg(transparent);
         const w = Math.max(1, Math.round(rect.w * scale)), h = Math.max(1, Math.round(rect.h * scale));
         doc.setAttribute('viewBox', `${rect.x} ${rect.y} ${rect.w} ${rect.h}`);
         doc.setAttribute('width', w);
@@ -6062,7 +6341,7 @@
         doc.setAttribute('preserveAspectRatio', 'none');
         const bg = doc.querySelector(':scope > rect');
         if (bg) { bg.setAttribute('x', rect.x); bg.setAttribute('y', rect.y); }
-        const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+        const url = URL.createObjectURL(await svgToBlob(doc, source));
         try { return toCanvas(await loadImg(url), w, h); }
         finally { URL.revokeObjectURL(url); }
       }
@@ -6087,7 +6366,8 @@
         const el = g.firstElementChild;
         const r = overlap(rect, boundsOf(objCorners(g)));
         if (!r) return null;
-        const img = await loadImg(el.href.baseVal);
+        const pic = pics.get(picKey(el));
+        const img = await loadImg(pic ? originalUrl(pic) : el.href.baseVal);
         const nw = img.naturalWidth, nh = img.naturalHeight;
         const x = el.x.baseVal.value, y = el.y.baseVal.value;
         const w = el.width.baseVal.value || nw, h = el.height.baseVal.value || nh;
@@ -6102,11 +6382,15 @@
         ctx.imageSmoothingQuality = 'high';
         ctx.setTransform(new DOMMatrix().scale(c.width / r.w, c.height / r.h).translate(-r.x, -r.y).multiply(objMatrix(g)));
         ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
-        return elSvg('image', { href: c.toDataURL('image/png'), x: r.x, y: r.y, width: r.w, height: r.h, preserveAspectRatio: 'none' });
+        const blob = await new Promise(res => c.toBlob(res, 'image/png'));
+        if (!blob) throw new Error('Zuschneiden nicht möglich');
+        const w1 = c.width, h1 = c.height;
+        c.width = c.height = 0;
+        return { pic: await preparePic(blob, w1, h1), box: { x: r.x, y: r.y, width: r.w, height: r.h, preserveAspectRatio: 'none' } };
       }
 
-      function replaceRaster(g, img) {
-        g.firstElementChild.replaceWith(img);
+      function replaceRaster(g, { pic, box }) {
+        g.firstElementChild.replaceWith(picElement(pic, box));
         setT(g, { tx: 0, ty: 0, rot: 0, sx: 1, sy: 1 });
       }
 
@@ -6116,7 +6400,8 @@
       async function cropSheet() {
         const r = px.sel;
         const objs = Array.from(drawingLayer.querySelectorAll('.vec-obj'));
-        const cut = await Promise.all(objs.map(g => isRaster(g) ? cropRaster(g, r) : overlap(r, padded(g))));
+        const cut = []; // nacheinander, sonst sind alle Fotos gleichzeitig entpackt
+        for (const g of objs) cut.push(isRaster(g) ? await cropRaster(g, r) : overlap(r, padded(g)));
         objs.forEach((g, i) => {
           if (!cut[i]) { g.remove(); return; } // liegt ganz außerhalb
           if (isRaster(g)) replaceRaster(g, cut[i]);
@@ -6494,11 +6779,12 @@
           const mask = opaque ? 0 : await addStream(`${dict} /ColorSpace /DeviceGray`, al);
           return addStream(`${dict} /ColorSpace /DeviceRGB${mask ? ` /SMask ${mask} 0 R` : ''}`, rgb);
         }
-        const loadImage = (href) => once('img' + href, async () => {
+        const loadImage = (href, pic) => once('img' + href, async () => {
           const img = await loadImg(href);
           const w = img.naturalWidth, h = img.naturalHeight;
-          if (/^data:image\/jpe?g;base64,/i.test(href)) {
-            const bytes = Uint8Array.from(atob(href.slice(href.indexOf(',') + 1)), c => c.charCodeAt(0));
+          const src = pic ? pic.blob : dataUrlToBlob(href);
+          if (src && /^image\/jpe?g$/i.test(src.type)) {
+            const bytes = new Uint8Array(await src.arrayBuffer());
             const j = jpegInfo(bytes);
             if (j && j.w === w && j.h === h) {
               return { w, h, id: addObj(`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /BitsPerComponent 8 /ColorSpace /Device${j.gray ? 'Gray' : 'RGB'} /Filter /DCTDecode /Length ${bytes.length} >>`, bytes) };
@@ -6507,11 +6793,12 @@
           return { w, h, id: await canvasImage(toCanvas(img)) };
         });
         async function image(el, m) {
-          const href = el.href.baseVal;
+          const pic = pics.get(picKey(el));
+          const href = pic ? originalUrl(pic) : el.href.baseVal;
           if (!href) return '';
           const par = el.getAttribute('preserveAspectRatio') || 'xMidYMid';
           if (par !== 'none' && !/^xMidYMid( meet)?$/.test(par)) return null;
-          const im = await loadImage(href);
+          const im = await loadImage(href, pic);
           let x = el.x.baseVal.value, y = el.y.baseVal.value;
           let w = el.width.baseVal.value || im.w, h = el.height.baseVal.value || im.h;
           if (par !== 'none') {
@@ -6540,7 +6827,7 @@
           }
           wrap.appendChild(el.cloneNode(true));
           out.append(defs, wrap);
-          const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out)], { type: 'image/svg+xml' }));
+          const url = URL.createObjectURL(await svgToBlob(out, await picSource(new Map(picsIn(out).map(e => [picKey(e), Infinity])), 64e6)));
           try {
             const id = await canvasImage(toCanvas(await loadImg(url), w, h));
             rasterized++;
@@ -6643,8 +6930,13 @@
         const name = ($('exportFilename').value.trim() || 'picplain_bild') + '.' + f;
         closeModal($('modalExport'));
         if (f === 'svg') {
-          downloadBlob(new Blob([buildExportSvg(true)], { type: 'image/svg+xml;charset=utf-8' }), name);
-          toast(`Gespeichert: ${name}`);
+          setLoading(true, 'Zeichnung wird gespeichert…');
+          try {
+            const svgBlob = await svgToBlob(exportSvg(true));
+            downloadBlob(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n', svgBlob], { type: 'image/svg+xml;charset=utf-8' }), name);
+            toast(`Gespeichert: ${name}`);
+          } catch (err) { console.error(err); toast('Datei konnte nicht gespeichert werden'); }
+          setLoading(false);
           return;
         }
         setLoading(true, f === 'pdf' ? 'PDF wird erstellt…' : 'Bild wird erstellt…');
