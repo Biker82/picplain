@@ -1,6 +1,6 @@
       // ==================== ANDROID-APP ====================
       // Gegenstück in Kotlin: Bridge in MainActivity.kt
-      const native = window.PixelInkNative;
+      const native = window.PicPlainNative;
 
       // ---------- Speichern & Teilen ----------
       const b64 = (blob) => new Promise((resolve, reject) => {
@@ -36,7 +36,7 @@
         if (result === 'error') toast('Datei konnte nicht gespeichert werden');
         return result === 'saved';
       }
-      window.pixelInkExportDone = (result) => { if (exportDone) exportDone(result); exportDone = null; };
+      window.picPlainExportDone = (result) => { if (exportDone) exportDone(result); exportDone = null; };
       on('btnShareExport', 'click', () => { shareNext = true; $('btnConfirmExport').click(); });
 
       // ---------- Zwischenablage ----------
@@ -88,7 +88,7 @@
       on('btnIncomingNew', 'click', () => openIncoming(true));
       on('btnIncomingAdd', 'click', () => openIncoming(false));
 
-      window.pixelInkIncoming = async () => {
+      window.picPlainIncoming = async () => {
         if (!started) return;
         const raw = native.takeIncoming();
         if (!raw) return;
@@ -116,7 +116,7 @@
           openSheetEl || drawingPath() || px.sel || getSelection().length > 0;
       }
       // false = nichts zu schließen, die App geht in den Hintergrund
-      window.pixelInkBack = () => {
+      window.picPlainBack = () => {
         if (pdfPick.modal.classList.contains('active')) { closePdfPagePicker(); return true; }
         if ($('modal-loading').classList.contains('open')) return true;
         if (!backTarget()) return false;
@@ -135,5 +135,5 @@
         started = true;
         syncBars();
         native.ready();
-        window.pixelInkIncoming();
+        window.picPlainIncoming();
       }

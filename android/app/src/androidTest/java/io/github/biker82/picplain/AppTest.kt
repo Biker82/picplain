@@ -1,4 +1,4 @@
-package io.github.biker82.pixelink
+package io.github.biker82.picplain
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -55,7 +55,7 @@ class AppTest {
         } else {
             ActivityScenario.launch(MainActivity::class.java)
         }
-        waitFor("document.readyState === 'complete' && !!window.pixelInkIncoming")
+        waitFor("document.readyState === 'complete' && !!window.picPlainIncoming")
         SystemClock.sleep(1500)
     }
 
@@ -219,7 +219,7 @@ class AppTest {
         val doc = PdfDocument()
         val page = doc.startPage(PdfDocument.PageInfo.Builder(300, 400, 1).create())
         val canvas: Canvas = page.canvas
-        canvas.drawText("Pixel Ink", 40f, 80f, Paint().apply { textSize = 40f })
+        canvas.drawText("PicPlain", 40f, 80f, Paint().apply { textSize = 40f })
         doc.finishPage(page)
         return java.io.ByteArrayOutputStream().also { doc.writeTo(it); doc.close() }.toByteArray()
     }

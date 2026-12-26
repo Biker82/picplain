@@ -1,4 +1,4 @@
-package io.github.biker82.pixelink
+package io.github.biker82.picplain
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
         buildLayout()
         checkWebViewVersion()
         onBackPressedDispatcher.addCallback(this) {
-            js("!!(window.pixelInkBack && pixelInkBack())") { if (it != "true") moveTaskToBack(true) }
+            js("!!(window.picPlainBack && picPlainBack())") { if (it != "true") moveTaskToBack(true) }
         }
     }
 
@@ -164,7 +164,7 @@ class MainActivity : ComponentActivity() {
         isVerticalScrollBarEnabled = false
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        addJavascriptInterface(Bridge(), "PixelInkNative")
+        addJavascriptInterface(Bridge(), "PicPlainNative")
         webViewClient = Client()
         webChromeClient = Chrome()
     }
@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this)
             .setTitle("Bitte aktualisieren")
             .setMessage(
-                "Pixel Ink braucht eine neuere Version von „Android System WebView“ (mindestens $MIN_WEBVIEW, " +
+                "PicPlain braucht eine neuere Version von „Android System WebView“ (mindestens $MIN_WEBVIEW, " +
                     "installiert ist $major). Du kannst sie im Play Store aktualisieren."
             )
             .setPositiveButton("OK", null)
@@ -209,7 +209,7 @@ class MainActivity : ComponentActivity() {
                 json.put("error", true)
             }
             incoming.set(json.toString())
-            runOnUiThread { js("window.pixelInkIncoming && pixelInkIncoming()") }
+            runOnUiThread { js("window.picPlainIncoming && picPlainIncoming()") }
         }
     }
 
@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun exportDone(result: String) = js("window.pixelInkExportDone && pixelInkExportDone('$result')")
+    private fun exportDone(result: String) = js("window.picPlainExportDone && picPlainExportDone('$result')")
 
     private fun exportUri() = FileProvider.getUriForFile(this, "$packageName.files", exportFile!!)
 
@@ -317,7 +317,7 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun copyText(text: String): Boolean = try {
-            clipboard().setPrimaryClip(ClipData.newPlainText("Pixel Ink", text))
+            clipboard().setPrimaryClip(ClipData.newPlainText("PicPlain", text))
             true
         } catch (e: RuntimeException) { // zu groß für die Zwischenablage
             Log.w(TAG, "Kopieren", e)
@@ -325,7 +325,7 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
-        fun copyImage() = clipboard().setPrimaryClip(ClipData.newUri(contentResolver, "Pixel Ink", exportUri()))
+        fun copyImage() = clipboard().setPrimaryClip(ClipData.newUri(contentResolver, "PicPlain", exportUri()))
 
         /** {image, type} mit einer Datei unter /incoming/, {text} oder {} */
         @JavascriptInterface
@@ -443,7 +443,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val TAG = "PixelInk"
+        const val TAG = "PicPlain"
         const val KEY_EXPORT = "export"
         const val START_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/index.html"
         const val MIN_WEBVIEW = 113 // älteste geprüfte Version

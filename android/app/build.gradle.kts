@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "io.github.biker82.pixelink"
+    namespace = "io.github.biker82.picplain"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.github.biker82.pixelink"
+        applicationId = "io.github.biker82.picplain"
         minSdk = 29
         targetSdk = 36
         versionCode = 1
