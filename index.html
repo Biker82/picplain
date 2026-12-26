@@ -1898,6 +1898,7 @@
       </div>
 
       <button id="btn-grid" class="action-tile" style="justify-content:center;">▦ Raster ausblenden</button>
+      <button id="btn-snap" class="action-tile" aria-pressed="false" style="justify-content:center;">🧲 Fang einschalten</button>
       <button id="btn-rulers" class="action-tile" style="justify-content:center;">📏 Lineale ausblenden</button>
     </div>
   </section>
@@ -2415,6 +2416,7 @@
         panX: 20,
         panY: 20,
         showGrid: true,
+        snap: false, // Fang: Elemente rasten an den Rasterlinien ein
         selectedId: null, // einzelnes Objekt
         multiIds: [],     // Mehrfachauswahl (ab 2 Objekten), selectedId ist dann null
         activeLayerId: null,
@@ -2572,13 +2574,14 @@
 
       // Darstellung höchstens einmal pro Bildschirm-Frame aktualisieren
       let frameId = 0, viewDirty = false, selDirty = false;
+      const fineGridHidden = () => state.zoom * 20 < 4;
       function flushFrame() {
         frameId = 0;
         if (viewDirty) {
           viewport.setAttribute('transform', `translate(${state.panX}, ${state.panY}) scale(${state.zoom})`);
           zoomLabel.textContent = Math.round(state.zoom * 100) + '%';
           // Feine Linien, die enger als 4 Pixel lägen, wären nur ein grauer Schleier
-          gridFine.style.display = state.zoom * 20 < 4 ? 'none' : '';
+          gridFine.style.display = fineGridHidden() ? 'none' : '';
           if (state.bezierNodes.length) renderBezierPreview();
         }
         if (viewDirty) { px.renderRegion(); drawRulers(); }
@@ -3007,8 +3010,9 @@
             ['nw', x, y, -1, -1], ['ne', x + w, y, 1, -1],
             ['se', x + w, y + h, 1, 1], ['sw', x, y + h, -1, 1]
           ];
-          if (!smallW) pts.push(['n', x + w / 2, y, 0, -1], ['s', x + w / 2, y + h, 0, 1]);
-          if (!smallH) pts.push(['e', x + w, y + h / 2, 1, 0], ['w', x, y + h / 2, -1, 0]);
+          // Gerade Linien haben keine Höhe bzw. Breite zum Ziehen, dort bleibt die Mitte zum Verschieben frei
+          if (!smallW && b.height > 1) pts.push(['n', x + w / 2, y, 0, -1], ['s', x + w / 2, y + h, 0, 1]);
+          if (!smallH && b.width > 1) pts.push(['e', x + w, y + h / 2, 1, 0], ['w', x, y + h / 2, -1, 0]);
           pts.forEach(([id, hx, hy, ox, oy]) => {
             grp.appendChild(elSvg('rect', {
               x: hx - visSize / 2, y: hy - visSize / 2, width: visSize, height: visSize,
@@ -3074,10 +3078,11 @@
       function startGroup(anchor = '') {
         const items = editableSelection().map(g => ({ g, t: getT(g), b: getBBox(g) }));
         const box = boundsOf(items.flatMap(o => objCorners(o.g, o.t, o.b)));
-        state.group = { items, c: {
-          x: box.x + box.w * (anchor.includes('w') ? 1 : anchor.includes('e') ? 0 : 0.5),
-          y: box.y + box.h * (anchor.includes('n') ? 1 : anchor.includes('s') ? 0 : 0.5)
-        } };
+        const fx = anchor.includes('w') ? 1 : anchor.includes('e') ? 0 : 0.5;
+        const fy = anchor.includes('n') ? 1 : anchor.includes('s') ? 0 : 0.5;
+        // v: Weg vom festen Punkt c zur gezogenen Ecke
+        state.group = { items, box, c: { x: box.x + box.w * fx, y: box.y + box.h * fy },
+          v: { x: box.w * (1 - 2 * fx), y: box.h * (1 - 2 * fy) } };
       }
 
       function applyGroup({ dx = 0, dy = 0, rad = 0, k = 1 }) {
@@ -3093,6 +3098,33 @@
           }, b);
         });
         renderSelection();
+      }
+
+      // ==================== FANG AM RASTER ====================
+      // Gefangen wird an den sichtbaren Linien; verkleinert zeigt das Blatt nur noch jede fünfte.
+      // Der rechte und untere Blattrand zählen ebenfalls als Linie.
+      function snapVal(v, max) {
+        const step = fineGridHidden() ? 100 : 20, near = Math.round(v / step) * step;
+        return Math.abs(v - max) < Math.abs(v - near) ? max : near;
+      }
+      const snapPt = (p) => state.snap ? { x: snapVal(p.x, state.docW), y: snapVal(p.y, state.docH) } : p;
+
+      // Kleinste Verschiebung, mit der je eine senkrechte und waagerechte Kante auf einer Linie liegt
+      function snapMove({ x, y, w, h }) {
+        if (!state.snap) return { x: 0, y: 0 };
+        const best = (a, len, max) => {
+          const d1 = snapVal(a, max) - a, d2 = snapVal(a + len, max) - a - len;
+          return len > 1 && Math.abs(d2) < Math.abs(d1) ? d2 : d1; // Linien melden mindestens 1 px Breite
+        };
+        return { x: best(x, w, state.docW), y: best(y, h, state.docH) };
+      }
+
+      // Skalierung k so anpassen, dass der gezogene Punkt a + k * v eine Rasterlinie trifft
+      function snapScale(k, a, v) {
+        if (!state.snap) return k;
+        const near = [['x', state.docW], ['y', state.docH]].filter(([q]) => Math.abs(v[q]) > 1.5)
+          .map(([q, max]) => (snapVal(a[q] + k * v[q], max) - a[q]) / v[q]).filter(c => c > 0.02);
+        return near.length ? near.reduce((p, c) => Math.abs(c - k) < Math.abs(p - k) ? c : p) : k;
       }
 
       // Alles auswählen, was vollständig im aufgezogenen Rechteck liegt
@@ -4251,7 +4283,11 @@
         }
         const g = getSelected();
         d.before = getBBox(g);
-        d.inv = nodeMatrix().inverse();
+        const m = nodeMatrix();
+        d.inv = m.inverse();
+        // Dieser Punkt rastet beim Ziehen ein: der angefasste Knoten bzw. Griff
+        const a = hit.kind === 'seg' ? hit.seg : hit, n = ne.subs[a.si].nodes[a.i];
+        d.grip = hit.kind !== 'handle' ? mapPt(m, n.x, n.y) : hit.side === 'in' ? mapPt(m, n.ix, n.iy) : mapPt(m, n.ox, n.oy);
         d.orig = ne.subs.map(s => ({ closed: s.closed, nodes: s.nodes.map(n => ({ ...n })) }));
         haptic(6);
       }
@@ -4259,7 +4295,8 @@
       function moveNodeDrag(world) {
         const d = ne.drag;
         if (d.kind === 'band') { d.to = world; renderSelection(); return; }
-        const wx = world.x - d.from.x, wy = world.y - d.from.y;
+        const to = snapPt({ x: d.grip.x + world.x - d.from.x, y: d.grip.y + world.y - d.from.y });
+        const wx = to.x - d.grip.x, wy = to.y - d.grip.y;
         const dx = d.inv.a * wx + d.inv.c * wy, dy = d.inv.b * wx + d.inv.d * wy;
         if (d.kind === 'nodes') {
           selectedNodes().forEach(({ n, si, i }) => {
@@ -4479,7 +4516,7 @@
         }
         if (state.pointers.size > 2) return;
 
-        const world = clientToWorld(e.clientX, e.clientY);
+        let world = clientToWorld(e.clientX, e.clientY);
         state.startClient = { x: e.clientX, y: e.clientY };
         state.startWorld = world;
         state.moved = false;
@@ -4544,6 +4581,10 @@
             finishBezier(true); // Tippen auf den roten Startpunkt schließt den Pfad
             return;
           }
+          world = snapPt(world);
+          const prev = state.bezierNodes[state.bezierNodes.length - 1];
+          if (state.snap && prev && same(prev.x, prev.y, world.x, world.y)) return; // zweimal dieselbe Rasterecke
+          if (state.snap && state.bezierNodes.length > 2 && same(first.x, first.y, world.x, world.y)) { finishBezier(true); return; }
           state.bezierNodes.push(mkNode(world.x, world.y));
           state.dragMode = 'bezier-drag';
           renderBezierPreview();
@@ -4562,6 +4603,7 @@
 
         // Formen & Freihand zeichnen
         state.dragMode = 'draw';
+        if (state.tool !== 'freehand') world = state.startWorld = snapPt(world);
         const style = {
           fill: state.noFill ? 'none' : state.fill,
           stroke: state.noStroke ? 'none' : state.stroke,
@@ -4651,8 +4693,10 @@
           const inner = state.activeEl.firstElementChild;
           const sx = state.startWorld.x;
           const sy = state.startWorld.y;
-          const dx = world.x - sx;
-          const dy = world.y - sy;
+          const to = state.tool === 'freehand' ? world : snapPt(world);
+          const dx = to.x - sx;
+          const dy = to.y - sy;
+          state.drawnFlat = state.snap && (state.tool === 'line' ? !dx && !dy : state.tool !== 'freehand' && (!dx || !dy));
 
           if (state.tool === 'rect') {
             inner.setAttribute('x', dx < 0 ? sx + dx : sx);
@@ -4665,8 +4709,8 @@
             inner.setAttribute('rx', Math.max(1, Math.abs(dx) / 2));
             inner.setAttribute('ry', Math.max(1, Math.abs(dy) / 2));
           } else if (state.tool === 'line') {
-            inner.setAttribute('x2', world.x);
-            inner.setAttribute('y2', world.y);
+            inner.setAttribute('x2', to.x);
+            inner.setAttribute('y2', to.y);
           } else if (state.tool === 'freehand') {
             const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
             (evs.length ? evs : [e]).forEach(ev => addFreehandPoint(clientToWorld(ev.clientX, ev.clientY)));
@@ -4682,12 +4726,16 @@
           return;
         }
         if (state.group) {
-          const { c } = state.group, s = state.startWorld;
-          if (state.dragMode === 'gmove') applyGroup({ dx: world.x - s.x, dy: world.y - s.y });
+          const { c, v, box } = state.group, s = state.startWorld;
+          if (state.dragMode === 'gmove') {
+            const dx = world.x - s.x, dy = world.y - s.y;
+            const d = snapMove({ ...box, x: box.x + dx, y: box.y + dy });
+            applyGroup({ dx: dx + d.x, dy: dy + d.y });
+          }
           else if (state.dragMode === 'grotate') applyGroup({ rad: Math.atan2(world.y - c.y, world.x - c.x) - Math.atan2(s.y - c.y, s.x - c.x) });
           else {
             const ux = s.x - c.x, uy = s.y - c.y;
-            applyGroup({ k: Math.max(0.05, ((world.x - c.x) * ux + (world.y - c.y) * uy) / (ux * ux + uy * uy || 1)) });
+            applyGroup({ k: snapScale(Math.max(0.05, ((world.x - c.x) * ux + (world.y - c.y) * uy) / (ux * ux + uy * uy || 1)), c, v) });
           }
           return;
         }
@@ -4697,7 +4745,9 @@
         const b = state.origB;
         const t = state.origT;
         if (state.dragMode === 'move') {
-          setT(sel, { ...t, tx: t.tx + (world.x - state.startWorld.x), ty: t.ty + (world.y - state.startWorld.y) }, b);
+          const to = { ...t, tx: t.tx + (world.x - state.startWorld.x), ty: t.ty + (world.y - state.startWorld.y) };
+          const d = snapMove(boundsOf(objCorners(sel, to, b)));
+          setT(sel, { ...to, tx: to.tx + d.x, ty: to.ty + d.y }, b);
         } else {
           const cx = b.x + b.width / 2 + t.tx;
           const cy = b.y + b.height / 2 + t.ty;
@@ -4708,19 +4758,27 @@
           } else if (state.dragMode === 'scale') {
             const rad = (t.rot * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
             // Fingerweg in den Achsen des Objekts, positiv = vom festen Gegenpunkt weg
-            const mx = world.x - state.startWorld.x, my = world.y - state.startWorld.y;
+            let mx = world.x - state.startWorld.x, my = world.y - state.startWorld.y;
             const h = state.scaleHandle;
             const ox = h.includes('e') ? 1 : h.includes('w') ? -1 : 0;
             const oy = h.includes('s') ? 1 : h.includes('n') ? -1 : 0;
             const w0 = b.width * Math.abs(t.sx), h0 = b.height * Math.abs(t.sy);
+            // Lage des Griffs relativ zur Mitte; der feste Gegenpunkt liegt genau gegenüber
+            const hx = (ox * w0 * cos - oy * h0 * sin) / 2, hy = (ox * w0 * sin + oy * h0 * cos) / 2;
+            const fixed = { x: cx - hx, y: cy - hy }, reach = { x: 2 * hx, y: 2 * hy };
+            if (ox && oy && !state.keepRatio) {
+              const to = snapPt({ x: cx + hx + mx, y: cy + hy + my });
+              mx = to.x - cx - hx; my = to.y - cy - hy;
+            }
             const gx = ox * (mx * cos + my * sin), gy = oy * (my * cos - mx * sin);
-            let kx = ox ? Math.max(0.05 / Math.abs(t.sx), 1 + gx / w0) : 1;
-            let ky = oy ? Math.max(0.05 / Math.abs(t.sy), 1 + gy / h0) : 1;
+            let kx = ox && b.width > 1 ? Math.max(0.05 / Math.abs(t.sx), 1 + gx / w0) : 1;
+            let ky = oy && b.height > 1 ? Math.max(0.05 / Math.abs(t.sy), 1 + gy / h0) : 1;
             if (state.keepRatio) {
               // Seiten folgen dem Finger direkt, Ecken entlang der Diagonale
               const ux = ox ? w0 : 0, uy = oy ? h0 : 0;
-              kx = ky = Math.max(0.02, 1 + (gx * ux + gy * uy) / (ux * ux + uy * uy));
-            }
+              kx = ky = snapScale(Math.max(0.02, 1 + (gx * ux + gy * uy) / (ux * ux + uy * uy)), fixed, reach);
+            } else if (!oy) kx = snapScale(kx, fixed, reach);
+            else if (!ox) ky = snapScale(ky, fixed, reach);
             // Mitte so verschieben, dass die gegenüberliegende Ecke bzw. Seite stehen bleibt
             const sx = t.sx * kx, sy = t.sy * ky;
             const vx = ox * w0 * (kx - 1) / 2, vy = oy * h0 * (ky - 1) / 2;
@@ -4777,6 +4835,8 @@
         } else if (mode === 'draw' && state.activeEl) {
           const g = state.activeEl;
           state.activeEl = null;
+          // Anfang und Ende auf derselben Rasterlinie ergeben keine Form
+          if (state.moved && state.drawnFlat) { g.remove(); toast('Zu klein für den Fang: weiter aufziehen'); return; }
           if (!state.moved) { g.remove(); return; } // versehentliches Tippen erzeugt kein Mini-Objekt
           if (state.tool === 'freehand') {
             const nodes = fitPoints(state.freehandPts, 1.2 / state.zoom);
@@ -5665,6 +5725,19 @@
         try { localStorage.setItem(RULERS_KEY, off ? '0' : '1'); } catch {}
         syncRulerBtn();
         updateViewport();
+        haptic(6);
+      });
+      const SNAP_KEY = 'picplain_snap';
+      function setSnap(onOff) {
+        state.snap = onOff;
+        $('btn-snap').textContent = onOff ? '🧲 Fang ausschalten' : '🧲 Fang einschalten';
+        $('btn-snap').setAttribute('aria-pressed', onOff);
+      }
+      try { setSnap(localStorage.getItem(SNAP_KEY) === '1'); } catch {}
+      on('btn-snap', 'click', () => {
+        setSnap(!state.snap);
+        try { localStorage.setItem(SNAP_KEY, state.snap ? '1' : '0'); } catch {}
+        toast(state.snap ? 'Fang ein: Elemente rasten am Raster ein' : 'Fang aus');
         haptic(6);
       });
       on('btn-grid', 'click', () => {

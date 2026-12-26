@@ -22,6 +22,7 @@ PicPlain ist ein Zeichen- und Bildbearbeitungsprogramm für den Browser, das vor
 - Ebenen anlegen, umbenennen, sortieren, ausblenden und sperren
 - Mehrere Objekte mit einem Auswahlrechteck markieren und gemeinsam bearbeiten
 - Größe frei oder mit gesperrtem Seitenverhältnis ändern
+- Fang: Objekte, neue Formen und Knoten rasten am Raster ein (Menü „Blatt“)
 - Farbpalette mit 120 Farben, freier Farbwahl und HEX-Eingabe
 - Rückgängig und Wiederholen, automatisches Speichern im Browser
 
