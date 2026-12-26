@@ -4,7 +4,8 @@ cd "$(dirname "$0")" || exit 1
 fail=0
 adb install -r app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
-for name in opensSavesAndPastes a_drawsThenGoesHome b_restoresDrawing; do
+adb shell pm grant io.github.biker82.pixelink android.permission.CAMERA
+for name in layoutCameraAndShare opensSavesAndPastes a_drawsThenGoesHome b_restoresDrawing; do
   out=$(adb shell am instrument -w -e class "io.github.biker82.pixelink.AppTest#$name" \
     io.github.biker82.pixelink.test/androidx.test.runner.AndroidJUnitRunner)
   echo "$out"

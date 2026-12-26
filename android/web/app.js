@@ -58,8 +58,15 @@
           return [];
         }
       } });
-      const askPermission = navigator.permissions.query.bind(navigator.permissions);
-      navigator.permissions.query = (d) => d.name === 'clipboard-read' ? Promise.resolve({ state: 'granted' }) : askPermission(d);
+      // Ältere WebViews kennen navigator.permissions gar nicht
+      const askPermission = navigator.permissions?.query.bind(navigator.permissions);
+      Object.defineProperty(navigator, 'permissions', { configurable: true, value: {
+        async query(d) {
+          if (d.name === 'clipboard-read') return { state: 'granted' };
+          if (!askPermission) throw new TypeError('Nicht unterstützt');
+          return askPermission(d);
+        }
+      } });
 
       // ---------- Dateien aus anderen Apps ----------
       let incomingFile = null, blankSnap = null;

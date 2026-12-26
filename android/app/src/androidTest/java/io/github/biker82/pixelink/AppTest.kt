@@ -17,7 +17,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -46,8 +45,7 @@ class AppTest {
         SystemClock.sleep(1500)
     }
 
-    @After
-    fun stop() = scenario.close()
+    // Kein scenario.close(): Die Tests enden im Hintergrund, und jeder läuft in einem eigenen Prozess
 
     @Test
     fun opensSavesAndPastes() {
@@ -97,6 +95,34 @@ class AppTest {
         waitFor("!document.getElementById('modalPdfPages').classList.contains('active')")
         device.pressBack()
         assertTrue(device.wait(Until.gone(By.pkg(context.packageName)), 5000))
+    }
+
+    @Test
+    fun layoutCameraAndShare() {
+        // Oberfläche beginnt unter der Statusleiste und endet über der Navigationsleiste
+        scenario.onActivity { activity ->
+            val insets = activity.window.decorView.rootWindowInsets
+                .getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            val at = IntArray(2).also { activity.webView.getLocationOnScreen(it) }
+            val screen = activity.windowManager.currentWindowMetrics.bounds
+            assertTrue("Leisten ${insets.top}/${insets.bottom}", insets.top > 0 && insets.bottom > 0)
+            assertEquals("oben", insets.top, at[1])
+            assertEquals("unten", screen.height() - insets.bottom, at[1] + activity.webView.height)
+        }
+
+        // Scanner zeigt das Kamerabild (Erlaubnis erteilt test.sh)
+        js("document.getElementById('tbScan').click()")
+        waitFor("document.getElementById('camVideo').videoWidth > 0")
+        device.pressBack()
+        waitFor("!document.querySelector('.modal-overlay.active')")
+
+        // Teilen öffnet die Auswahl von Android
+        openWith("bild.png", "image/png", png())
+        waitFor("$OBJECTS > 0")
+        js("document.getElementById('tbSave').click(); document.getElementById('btnShareExport').click()")
+        val chooser = device.wait(Until.gone(By.pkg(context.packageName).depth(0)), 15_000)
+        val front = device.currentPackageName
+        assertTrue("Teilen-Auswahl fehlt, vorn ist $front ($chooser)", front == "android" || "intentresolver" in front)
     }
 
     @Test
