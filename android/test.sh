@@ -5,6 +5,8 @@ fail=0
 adb install -r app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
 adb shell pm grant io.github.biker82.picplain android.permission.CAMERA
+# Hängt der Startbildschirm des Emulators, legt sich sonst dessen Fehlerfenster über unsere App
+adb shell settings put global hide_error_dialogs 1
 sleep 45 # frisch gestartete Emulatoren aktualisieren zuerst sich selbst
 run() {
   adb logcat -c -b events
