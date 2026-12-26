@@ -19,11 +19,17 @@ PDFJS_FILES = {
     "pdf.worker.min": "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",
 }
 
-# Fehlt in Android System WebView vor Version 119, pdf.js setzt es voraus
+# pdf.js setzt beides voraus. Älteren Android System WebViews fehlt es (vor Version 119 bzw. 114),
+# ohne das zweite blieben PDF-Seiten ohne Meldung leer.
 POLYFILL = b"""Promise.withResolvers ??= function () {
   let resolve, reject;
   const promise = new this((a, b) => { resolve = a; reject = b; });
   return { promise, resolve, reject };
+};
+ArrayBuffer.prototype.transferToFixedLength ??= function (length = this.byteLength) {
+  const copy = new ArrayBuffer(length);
+  new Uint8Array(copy).set(new Uint8Array(this, 0, Math.min(length, this.byteLength)));
+  return copy;
 };
 """
 

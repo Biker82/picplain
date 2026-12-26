@@ -101,7 +101,11 @@ class AppTest {
         shot("rueckfrage")
         js("document.getElementById('btnIncomingNew').click()")
         waitFor("document.getElementById('modalPdfPages').classList.contains('active')")
-        SystemClock.sleep(1500)
+        // Der Text muss auf der Seite stehen, nicht nur ein leeres Blatt
+        waitFor(
+            "[...document.querySelectorAll('#pdfPageGrid canvas')].some(c => " +
+                "c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 0 && v < 100))"
+        )
         shot("pdf")
 
         // Zurück-Taste schließt erst das Fenster, dann geht die App in den Hintergrund

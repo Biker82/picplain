@@ -446,6 +446,6 @@ class MainActivity : ComponentActivity() {
         const val TAG = "PixelInk"
         const val KEY_EXPORT = "export"
         const val START_URL = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/index.html"
-        const val MIN_WEBVIEW = 111 // color-mix() in der Oberfläche
+        const val MIN_WEBVIEW = 113 // älteste geprüfte Version
     }
 }
