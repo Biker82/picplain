@@ -1,6 +1,6 @@
-# Pixel Ink
+# PicPlain
 
-Pixel Ink ist ein Zeichen- und Bildbearbeitungsprogramm für den Browser, das vor allem für die Bedienung mit dem Finger auf dem Smartphone gedacht ist. Es verbindet Pixelbilder und Vektorgrafik auf einer gemeinsamen Zeichenfläche. Die ganze App steckt in einer einzigen Datei, `index.html`.
+PicPlain ist ein Zeichen- und Bildbearbeitungsprogramm für den Browser, das vor allem für die Bedienung mit dem Finger auf dem Smartphone gedacht ist. Es verbindet Pixelbilder und Vektorgrafik auf einer gemeinsamen Zeichenfläche. Die ganze App steckt in einer einzigen Datei, `index.html`.
 
 <p>
   <img src="bilder/zeichnen.png" alt="Zeichenfläche mit ausgewähltem Objekt" width="260">
@@ -51,9 +51,9 @@ Die Live-Kamera des Scanners verlangt in vielen Browsern eine Adresse mit `https
 
 ## Zusammenspiel mit Inkscape
 
-[Inkscape](https://inkscape.org) ist ein freies, umfangreiches Vektorprogramm für den Computer. Pixel Ink speichert SVG-Dateien mit den Ebenenangaben von Inkscape. So lässt sich eine Zeichnung unterwegs auf dem Handy beginnen und am Computer in Inkscape weiterbearbeiten. Umgekehrt kann Pixel Ink SVG-Dateien öffnen; aufwendige Effekte können dabei anders aussehen oder fehlen.
+[Inkscape](https://inkscape.org) ist ein freies, umfangreiches Vektorprogramm für den Computer. PicPlain speichert SVG-Dateien mit den Ebenenangaben von Inkscape. So lässt sich eine Zeichnung unterwegs auf dem Handy beginnen und am Computer in Inkscape weiterbearbeiten. Umgekehrt kann PicPlain SVG-Dateien öffnen; aufwendige Effekte können dabei anders aussehen oder fehlen.
 
-Pixel Ink ist ein eigenständiges Projekt. Es gehört nicht zum Inkscape-Projekt und enthält keinen Code daraus.
+PicPlain ist ein eigenständiges Projekt. Es gehört nicht zum Inkscape-Projekt und enthält keinen Code daraus.
 
 ## Datenschutz
 
