@@ -19,6 +19,14 @@ PDFJS_FILES = {
     "pdf.worker.min": "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",
 }
 
+# Fehlt in Android System WebView vor Version 119, pdf.js setzt es voraus
+POLYFILL = b"""Promise.withResolvers ??= function () {
+  let resolve, reject;
+  const promise = new this((a, b) => { resolve = a; reject = b; });
+  return { promise, resolve, reject };
+};
+"""
+
 html = (ROOT / "index.html").read_text(encoding="utf-8")
 
 
@@ -96,6 +104,6 @@ with tarfile.open(fileobj=io.BytesIO(archive.read_bytes())) as tar:
         if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit(f"build_web.py: Prüfsumme von {name} stimmt nicht")
         # .js, damit jedes Android den richtigen Dateityp meldet
-        (OUT / "pdfjs" / f"{name}.js").write_bytes(data)
+        (OUT / "pdfjs" / f"{name}.js").write_bytes(POLYFILL + data)
     (OUT / "pdfjs/LICENSE").write_bytes(tar.extractfile("package/LICENSE").read())
 print("Oberfläche erzeugt:", OUT)
