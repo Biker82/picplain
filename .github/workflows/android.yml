@@ -29,7 +29,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 36]
+        include:
+          - { api: 34, target: default }
+          - { api: 34, target: google_apis }
+          - { api: 36, target: google_apis }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
@@ -44,7 +47,7 @@ jobs:
       - uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api }}
-          target: google_apis
+          target: ${{ matrix.target }}
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated
@@ -52,5 +55,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: bilder-${{ matrix.api }}
+          name: bilder-${{ matrix.api }}-${{ matrix.target }}
           path: android/build/shots

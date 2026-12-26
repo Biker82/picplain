@@ -5,11 +5,24 @@ fail=0
 adb install -r app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
 adb shell pm grant io.github.biker82.pixelink android.permission.CAMERA
-for name in layoutCameraAndShare opensSavesAndPastes a_drawsThenGoesHome b_restoresDrawing c_opensFileOnColdStart; do
-  out=$(adb shell am instrument -w -e class "io.github.biker82.pixelink.AppTest#$name" \
+sleep 45 # frisch gestartete Emulatoren aktualisieren zuerst sich selbst
+run() {
+  adb logcat -c -b events
+  out=$(adb shell am instrument -w -e class "io.github.biker82.pixelink.AppTest#$1" \
     io.github.biker82.pixelink.test/androidx.test.runner.AndroidJUnitRunner)
-  echo "$out"
-  case "$out" in *"OK (1 test)"*) ;; *) fail=1 ;; esac
+  echo "$1: $out"
+  case "$out" in *"OK (1 test)"*) return 0 ;; esac
+  adb logcat -d -b events | grep -E "am_anr|am_crash|am_kill|input_focus" | tail -40
+  return 1
+}
+for name in layoutCameraAndShare opensSavesAndPastes a_drawsThenGoesHome b_restoresDrawing c_opensFileOnColdStart; do
+  run $name && continue
+  # Startet der Emulator seine Google-Play-Dienste neu, beendet Android auch unsere App: einmal wiederholen
+  if adb logcat -d -b events | grep -q "am_kill.*pixelink.*dying proc com.google.android.gms"; then
+    echo "$name: Play-Dienste wurden neu gestartet, Wiederholung"
+    run $name && continue
+  fi
+  fail=1
 done
 # Die Fassung zum Weitergeben muss ebenfalls starten
 adb uninstall io.github.biker82.pixelink
@@ -25,9 +38,5 @@ adb exec-out screencap -p > build/shots/symbol.png
 adb logcat -d -s PixelInk chromium AndroidRuntime > build/shots/log.txt
 if [ $fail != 0 ]; then
   tail -80 build/shots/log.txt
-  echo "--- Abstürze, Hänger und beendete Prozesse"
-  adb logcat -d -b events,crash,system | grep -E "am_anr|am_crash|am_kill|am_proc_died|ANR in|Reason:|Input dispatching|input_focus|FATAL" | tail -80
-  adb root > /dev/null; sleep 3
-  adb shell 'for f in /data/anr/*; do echo "== $f"; grep -A25 "\"main\"" "$f" | head -30; done'
 fi
 exit $fail
