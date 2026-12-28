@@ -15,6 +15,7 @@ PicPlain ist ein Zeichen- und Bildbearbeitungsprogramm für den Browser, das vor
 - Bereich auswählen, zuschneiden, kopieren und Größe ändern
 - Maße und Lineale in Pixel, Zentimeter oder Millimeter
 - Speichern als PNG, JPG, GIF, BMP, SVG oder PDF; im PDF bleiben Formen und Texte Vektoren
+- Fotos beim Speichern als SVG auf Wunsch verkleinern, damit die Datei nicht zu groß wird
 
 **Zeichnen (Menü unten)**
 - Freihandstift, Bézierkurven, Rechteck, Kreis, Linie und Text (Größe in pt, fett, kursiv, unterstrichen)
@@ -60,4 +61,4 @@ PicPlain ist ein eigenständiges Projekt. Es gehört nicht zum Inkscape-Projekt 
 
 Zeichnungen und Bilder bleiben im Browser und werden nirgendwohin hochgeladen. Nur beim Öffnen einer PDF-Datei lädt die App das Modul [PDF.js](https://mozilla.github.io/pdf.js/) aus dem Internet (jsDelivr oder unpkg).
 
-Gespeicherte SVG-Dateien enthalten eingefügte Fotos vollständig.
+Gespeicherte SVG-Dateien enthalten eingefügte Fotos vollständig, außer du wählst beim Speichern „Verkleinert“. Teile, die über den Blattrand ragen, stecken auch in verkleinerten Fotos.

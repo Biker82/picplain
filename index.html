@@ -2181,6 +2181,14 @@
             <option value="sheet">Wie das Blatt</option>
           </select>
         </div>
+        <div class="form-group" id="exportPicsGroup" style="display:none;">
+          <label class="form-label" for="exportPics">Fotos in der Datei</label>
+          <select class="form-select" id="exportPics">
+            <option value="0">Originalgröße (größte Datei)</option>
+            <option value="2">Verkleinert, mit Reserve zum Vergrößern</option>
+            <option value="1">Verkleinert, passend zum Blatt (kleinste Datei)</option>
+          </select>
+        </div>
         <div class="form-group" id="exportScaleGroup">
           <label class="form-label" for="exportScale">Auflösung</label>
           <select class="form-select" id="exportScale">
@@ -3312,7 +3320,48 @@
 
       // SVG samt Originalbildern als Datei. Die Bilder werden einzeln angehängt, damit nie
       // alle zusammen als ein einziger Text im Speicher stehen.
-      async function svgToBlob(root, source = async (key) => pics.get(key).blob) {
+      // Original eines Fotos. Der Browser kann Blobs bei knappem Speicher verlieren, dann hilft die
+      // Kopie aus der automatischen Sicherung.
+      async function originalPic(key) {
+        const pic = pics.get(key);
+        try { await pic.blob.slice(0, 1).arrayBuffer(); }
+        catch (err) {
+          const copy = await idb('readonly', s => s.get('img:' + key)).catch(() => null);
+          if (!copy) throw new Error('Ein Foto ist nicht mehr lesbar');
+          pic.blob = copy;
+          pic.url = pic.view = pic.viewPx = pic.fixed = undefined;
+          showPics();
+        }
+        return pic.blob;
+      }
+
+      // Fotos für die SVG-Datei: Original (density 0) oder so groß, wie sie auf dem Blatt mal density erscheinen
+      async function svgPics(density) {
+        if (!density) return originalPic;
+        for (const key of livePics()) { await originalPic(key); await measurePic(pics.get(key)); }
+        const need = new Map(), unit = clientToWorld(1, 1).x - clientToWorld(0, 0).x;
+        picsIn(drawingLayer).forEach(el => {
+          const key = picKey(el), pic = pics.get(key);
+          // Ausgeblendetes hat keine messbare Größe und bleibt im Original
+          const m = scalable(el) && el.getClientRects().length && el.getScreenCTM();
+          let v = Infinity;
+          if (pic && pic.w && m) {
+            const w = el.width.baseVal.value * Math.hypot(m.a, m.b) * unit * density;
+            const h = el.height.baseVal.value * Math.hypot(m.c, m.d) * unit * density;
+            v = Math.max(w / pic.w, h / pic.h) ** 2 * pic.w * pic.h;
+          }
+          need.set(key, Math.max(need.get(key) || 0, v));
+        });
+        picsIn(importedDefs).forEach(el => need.set(picKey(el), Infinity));
+        return async (key) => {
+          const pic = pics.get(key), v = Math.max(need.get(key) ?? Infinity, 4096);
+          if (isVector(pic) || !pic.w || v > pic.w * pic.h * 0.8) return pic.blob;
+          const small = await shrinkPic(pic, v, 0.9);
+          return small.size < pic.blob.size ? small : pic.blob;
+        };
+      }
+
+      async function svgToBlob(root, source = originalPic) {
         const mark = 'data:,' + newPicKey() + '-'; // data: löst beim Setzen keine Netzanfrage aus
         const found = picsIn(root);
         found.forEach(el => {
@@ -6980,6 +7029,7 @@
         $('exportPdfGroup').style.display = f === 'pdf' ? 'flex' : 'none';
         $('exportScaleGroup').style.display = f === 'svg' || f === 'pdf' ? 'none' : 'flex';
         $('exportAlphaGroup').style.display = f === 'png' ? 'flex' : 'none';
+        $('exportPicsGroup').style.display = f === 'svg' && picsIn(drawingLayer).length ? 'flex' : 'none';
         const k = exportScale();
         $('exportPx').textContent = f === 'svg' ? 'Vektordatei mit allen Ebenen, später weiter bearbeitbar'
           : f === 'pdf' ? `Seite: ${pdfPageSize().map(v => (v / 72 * (px.unit === 'mm' ? 25.4 : 2.54)).toLocaleString('de-DE', { maximumFractionDigits: 1 })).join(' × ')} ${px.unit === 'mm' ? 'mm' : 'cm'}. Formen und Texte bleiben Vektoren, Fotos werden als Bilder eingebettet.`
@@ -6998,17 +7048,20 @@
       ['exportFormat', 'exportScale', 'exportPdfPage'].forEach(id => on(id, 'change', showExport));
       on('jpgQualitySlider', 'input', (e) => { $('jpgQualValue').textContent = e.target.value + '%'; });
 
+      const saveError = (what, err) => toast(what + (err && err.message ? ': ' + err.message : ''));
+      const sizeText = (size) => ` (${(size / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB)`;
       on('btnConfirmExport', 'click', async () => {
+        if (!$('modalExport').classList.contains('active')) return; // Doppelklick
         const f = $('exportFormat').value;
         const name = ($('exportFilename').value.trim() || 'picplain_bild') + '.' + f;
         closeModal($('modalExport'));
         if (f === 'svg') {
           setLoading(true, 'Zeichnung wird gespeichert…');
           try {
-            const svgBlob = await svgToBlob(exportSvg(true));
+            const svgBlob = await svgToBlob(exportSvg(true), await svgPics(parseFloat($('exportPics').value)));
             downloadBlob(new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n', svgBlob], { type: 'image/svg+xml;charset=utf-8' }), name);
-            toast(`Gespeichert: ${name}`);
-          } catch (err) { console.error(err); toast('Datei konnte nicht gespeichert werden'); }
+            toast(`Gespeichert: ${name}${sizeText(svgBlob.size)}`);
+          } catch (err) { console.error(err); saveError('Datei konnte nicht gespeichert werden', err); }
           setLoading(false);
           return;
         }
@@ -7029,7 +7082,7 @@
           toast(`Gespeichert: ${name}`);
         } catch (err) {
           console.error(err);
-          toast(f === 'pdf' ? 'PDF konnte nicht erstellt werden' : 'Bild konnte nicht erstellt werden');
+          saveError(f === 'pdf' ? 'PDF konnte nicht erstellt werden' : 'Bild konnte nicht erstellt werden', err);
         }
         setLoading(false);
       });
